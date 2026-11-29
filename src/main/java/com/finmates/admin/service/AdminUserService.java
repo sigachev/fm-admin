@@ -122,6 +122,7 @@ public class AdminUserService {
     public Map<String, Integer> backfillSocialProfiles() {
         List<Map<String, Object>> entries = userRepository.findAll().stream()
                 .filter(u -> u.getDeletedAt() == null)
+                .filter(u -> Boolean.TRUE.equals(u.getEmailVerified())) // unverified get one when they verify
                 .map(u -> Map.<String, Object>of("userId", u.getId(),
                         "displayName", displayName(u.getFirstName(), u.getLastName(), u.getUsername())))
                 .toList();
