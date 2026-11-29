@@ -12,16 +12,21 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Filters for the admin user list. {@code is_active} is nullable for legacy rows; null counts as disabled, matching
+ * Filters for the admin user list. {@code is_active} / {@code email_verified} are nullable for legacy rows; null counts as
+ * disabled / not verified, matching
  * how the list renders it. Dates are UTC days, both ends inclusive.
  */
-public record AdminUserFilter(String search, Status status, LocalDate createdFrom, LocalDate createdTo) {
+public record AdminUserFilter(String search, Status status, Boolean verified, LocalDate createdFrom, LocalDate createdTo) {
 
     public enum Status { ACTIVE, DISABLED, DELETED }
 
     /** Same filter without the status, for the per-status counts. */
     public AdminUserFilter withStatus(Status next) {
-        return new AdminUserFilter(search, next, createdFrom, createdTo);
+        return new AdminUserFilter(search, next, verified, createdFrom, createdTo);
+    }
+
+    public AdminUserFilter withVerified(Boolean next) {
+        return new AdminUserFilter(search, status, next, createdFrom, createdTo);
     }
 
     public Specification<AdminUser> toSpec() {
@@ -48,6 +53,11 @@ public record AdminUserFilter(String search, Status status, LocalDate createdFro
                         p.add(cb.or(cb.isNull(root.get("isActive")), cb.isFalse(root.<Boolean>get("isActive"))));
                     }
                 }
+            }
+            if (verified != null) {
+                // email_verified NULL (legacy rows) counts as not verified.
+                p.add(verified ? cb.isTrue(root.<Boolean>get("emailVerified"))
+                        : cb.or(cb.isNull(root.get("emailVerified")), cb.isFalse(root.<Boolean>get("emailVerified"))));
             }
             if (createdFrom != null) {
                 p.add(cb.greaterThanOrEqualTo(root.<OffsetDateTime>get("createdAt"), createdFrom.atStartOfDay().atOffset(ZoneOffset.UTC)));

@@ -38,6 +38,13 @@ public class AdminUser {
     @Column(name = "is_active")
     private Boolean isActive = true;
 
+    /**
+     * Mirror of Keycloak's email_verified, written by finmates-main (verify link, UserSyncFilter). Read-only here so an
+     * admin save (enable/disable, delete) never overwrites it.
+     */
+    @Column(name = "email_verified", insertable = false, updatable = false)
+    private Boolean emailVerified;
+
     @Column(name = "keycloak_id")
     private String keycloakId;
 

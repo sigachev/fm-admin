@@ -35,13 +35,19 @@ public class AdminUserService {
         return userRepository.findAll(filter.toSpec(), safeSort(pageable)).map(this::toDto);
     }
 
-    /** Per-status counts for the current search and date range (the status filter itself is ignored). */
+    /**
+     * Per-status counts for the current search, date range and verified filter (the status filter itself is ignored),
+     * plus verified/unverified counts for the same search and date range.
+     */
     public Map<String, Long> countUsers(AdminUserFilter filter) {
         Map<String, Long> counts = new LinkedHashMap<>();
         counts.put("all", userRepository.count(filter.withStatus(null).toSpec()));
         for (AdminUserFilter.Status s : AdminUserFilter.Status.values()) {
             counts.put(s.name().toLowerCase(Locale.ROOT), userRepository.count(filter.withStatus(s).toSpec()));
         }
+        AdminUserFilter anyStatus = filter.withStatus(null);
+        counts.put("verified", userRepository.count(anyStatus.withVerified(true).toSpec()));
+        counts.put("unverified", userRepository.count(anyStatus.withVerified(false).toSpec()));
         return counts;
     }
 
@@ -99,6 +105,7 @@ public class AdminUserService {
         dto.setLastName(u.getLastName());
         dto.setKeycloakId(u.getKeycloakId());
         dto.setEnabled(u.getIsActive() != null ? u.getIsActive() : false);
+        dto.setEmailVerified(Boolean.TRUE.equals(u.getEmailVerified()));
         dto.setDeletedAt(u.getDeletedAt());
         dto.setCreatedAt(u.getCreatedAt());
         dto.setUpdatedAt(u.getUpdatedAt());
