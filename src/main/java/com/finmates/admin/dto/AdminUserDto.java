@@ -20,6 +20,8 @@ public class AdminUserDto {
     private String keycloakId;
     @JsonProperty("isActive")
     private boolean enabled;
+    @JsonProperty("emailVerified")
+    private boolean emailVerified;
     private OffsetDateTime deletedAt;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
