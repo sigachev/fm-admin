@@ -32,7 +32,9 @@ spec:
             - name: FM_SOCIAL_URL
               value: "http://social"
             - name: FM_MAIN_URL
-              value: "http://finmates-main"
+              value: "http://main"   # finmates-main k8s Service is named main
+            - name: FM_CRYPTO_URL
+              value: "http://crypto"   # finmates-crypto k8s Service is named crypto
             - name: INTERNAL_SHARED_SECRET
               valueFrom:
                 secretKeyRef:
@@ -48,6 +50,21 @@ spec:
                 secretKeyRef:
                   name: postgres-secret
                   key: POSTGRES_PASSWORD
+          # Without a readiness probe the old pod was stopped as soon as the new container started, so
+          # the ingress sent traffic to a pod still booting (no CORS headers -> browser "CORS" errors).
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 80
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: 80
+            periodSeconds: 5
+            failureThreshold: 60   # up to 5 minutes to boot on 0.5 CPU
           resources:
             limits:
               cpu: 500m

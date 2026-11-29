@@ -30,29 +30,46 @@ public class AdminUserController {
     private final AdminUserService userService;
     private final AdminKeycloakService keycloakService;
     private final AdminModerationService moderationService;
+    private final com.finmates.admin.service.AdminUserInsightsService insightsService;
 
     @GetMapping
     public Page<AdminUserDto> listUsers(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) AdminUserFilter.Status status,
+            @RequestParam(required = false) Boolean verified,
+            @RequestParam(required = false) Boolean likelyBot,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
             @PageableDefault(size = 20) Pageable pageable) {
-        return userService.listUsers(new AdminUserFilter(search, status, createdFrom, createdTo), pageable);
+        return userService.listUsers(new AdminUserFilter(search, status, verified, createdFrom, createdTo),
+                likelyBot, pageable);
     }
 
-    /** {all, active, disabled, deleted} for the same search and date range, for the status tabs. */
+    /** {all, active, disabled, deleted, verified, unverified} for the same filters, for the tabs. */
     @GetMapping("/counts")
     public Map<String, Long> countUsers(
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) Boolean verified,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo) {
-        return userService.countUsers(new AdminUserFilter(search, null, createdFrom, createdTo));
+        return userService.countUsers(new AdminUserFilter(search, null, verified, createdFrom, createdTo));
+    }
+
+    /** Creates missing fm-social profiles for existing users. Idempotent. */
+    @PostMapping("/social-profiles/backfill")
+    public Map<String, Integer> backfillSocialProfiles() {
+        return userService.backfillSocialProfiles();
     }
 
     @GetMapping("/{id}")
     public AdminUserDetailDto getUser(@PathVariable Long id) {
         return userService.getUser(id);
+    }
+
+    /** Keycloak account + sessions, verified wallets and follow counts. Each section null when its source is down. */
+    @GetMapping("/{id}/insights")
+    public com.finmates.admin.dto.AdminUserInsightsDto getInsights(@PathVariable Long id) {
+        return insightsService.getInsights(id);
     }
 
     @PutMapping("/{id}/enabled")
@@ -104,6 +121,20 @@ public class AdminUserController {
             @PathVariable Long id,
             @AuthenticationPrincipal Jwt jwt) {
         return moderationService.unbanUser(id, jwt);
+    }
+
+    public record EmailVerifiedRequest(Boolean verified) {}
+
+    /** Mark the user's email verified or not verified (Keycloak + main DB, via finmates-main). */
+    @PutMapping("/{id}/email-verified")
+    public Map<String, Object> setEmailVerified(
+            @PathVariable Long id,
+            @RequestBody EmailVerifiedRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        if (request == null || request.verified() == null) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "verified is required");
+        }
+        return moderationService.setEmailVerified(id, request.verified(), jwt);
     }
 
     @GetMapping("/{id}/ban-history")

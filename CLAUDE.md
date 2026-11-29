@@ -137,12 +137,27 @@ Public paths: `/actuator/health`, `/v3/api-docs/**`, `/swagger-ui/**`, `/ui/**`
 
 ### User Management
 ```
-GET    /api/admin/users                   paginated user list (?search= &status=ACTIVE|DISABLED|DELETED &createdFrom= &createdTo=
+GET    /api/admin/users                   paginated user list (?search= &status=ACTIVE|DISABLED|DELETED &verified=true|false &createdFrom= &createdTo=
                                           ISO dates, UTC, inclusive; &sort=id|username|email|createdAt,asc|desc; default newest
                                           first; size capped at 100). search matches username, email, first and last name.
                                           is_active NULL counts as disabled. Filtering is a JPA Specification (AdminUserFilter).
-GET    /api/admin/users/counts            {all, active, disabled, deleted} for the same search + date range (status tabs)
-GET    /api/admin/users/{id}              user detail
+GET    /api/admin/users/counts            {all, active, disabled, deleted} for the same search + date range + verified,
+                                          plus {verified, unverified} for the same search + date range (tabs). Each item
+                                          carries emailVerified (users.email_verified, owned by finmates-main, mapped
+                                          read-only; NULL = not verified)
+                                          &likelyBot=true|false: heuristic, applied in memory after the SQL filters
+                                          (BotDetector; fine to ~50k users). Each item carries lastLogin, botScore,
+                                          likelyBot, botReasons. /counts also returns likelyBots.
+POST   /api/admin/users/social-profiles/backfill  create missing fm-social profiles for verified, non-deleted users
+                                          (fm-social POST /api/internal/profiles/batch, 500 per call, idempotent)
+GET    /api/admin/users/{id}              user detail (+ provider, phoneNumber, timezone, passwordLastChanged,
+                                          loginAlertsEnabled: read-only columns of finmates-main's users row)
+GET    /api/admin/users/{id}/insights     {keycloak, wallets, social}, fetched in parallel, each null when its source
+                                          fails (8 s cap): Keycloak account (enabled, required actions, credential
+                                          types, Google/other linked logins, live sessions with IP), verified wallets
+                                          (finmates-crypto /api/internal/wallets/{id}/linked, FM_CRYPTO_URL=http://crypto),
+                                          follower/following/mate counts (fm-social internal follows API).
+                                          AdminUserInsightsService + UserInsightsClient (healthRestTemplate, 5 s read).
 PUT    /api/admin/users/{id}/enabled      toggle isActive { "enabled": true/false }
 DELETE /api/admin/users/{id}              soft delete (sets deleted_at, isActive=false)
 PUT    /api/admin/users/{id}/password     reset user password via Keycloak { "password": "..." }
@@ -201,8 +216,8 @@ GET    /api/admin/tokens/sources/available   available tokens from a source (?so
 ```
 GET    /api/admin/stats                   platform-wide counts: totalUsers, activeUsers (not deleted), deletedUsers,
                                           newUsersToday / ThisWeek / Last7Days, loggedInLast7Days, tokens.
-                                          loggedInLast7Days is a native count on users.last_login (column deliberately
-                                          NOT mapped on AdminUser: timestamp without tz, owned by finmates-main)
+                                          loggedInLast7Days is a native count on users.last_login (owned by
+                                          finmates-main; mapped read-only on AdminUser as LocalDateTime since 2026-11-28)
 ```
 
 ### User Ban Management (Prompt 6b — proxies to finmates-main /api/internal/users/*)
@@ -211,6 +226,9 @@ POST   /api/admin/users/{id}/ban          ban user { "banType": "SUSPENSION|PERM
 POST   /api/admin/users/{id}/unban        lift active ban; records USER_UNBANNED audit
 GET    /api/admin/users/{id}/ban-history  all bans for user (newest first)
 GET    /api/admin/users/{id}/ban-status   current ban status { banned, banType, expiresAt }
+PUT    /api/admin/users/{id}/email-verified  { "verified": bool } → finmates-main PUT /api/internal/users/{id}/email-verified
+                                       (Keycloak + users.email_verified; true also creates the fm-social profile).
+                                       Audit USER_EMAIL_VERIFIED / USER_EMAIL_UNVERIFIED, best-effort.
 ```
 
 ### Moderation — Reports (Prompt 6b — proxies to fm-social /api/internal/reports/*)
@@ -331,6 +349,13 @@ The `JwtDecoder` fetches the Keycloak JWKS (`https://auth.finmates.com/realms/fi
 - **`getAvailableTokens()` `isAsset` was hardcoded `false`** — Fixed: now fetches all asset symbols from the `asset` table and checks membership. Requires no backend call — reads from the same `aggregatorDataSource`. Visible effect: Browse page "In Platform" stat now shows the correct count instead of always 0.
 
 - **fm-admin has no WebFlux dependency — use RestTemplate, not WebClient** — `pom.xml` only has `spring-boot-starter-web`. `FmSocialClient` and `FmMainClient` follow the same RestTemplate pattern as `AggregatorClient`. Adding `spring-boot-starter-webflux` would conflict with the existing MVC setup. Do NOT add it unless WebFlux is explicitly needed.
+
+- **Bot detection is a hint, not an action** (`service/BotDetector`, test `BotDetectorTest`). Points: random-looking name
+  3 (5+ consonants in a row, or under 12.5% vowels), Gmail local part with 3+ dots 2, email not verified 2, name not in the
+  email 1, never signed in 1. `likelyBot` at 5+. Thresholds were picked so real names like Schmidt / Schwarzkopf /
+  Krzysztof and a real but not-yet-verified user with an unrelated email stay below 5. Tune there, keep the test cases.
+- **finmates-main's k8s Service is `main`, not `finmates-main`**: `FM_MAIN_URL` in `deployment.yaml` must be `http://main`.
+  With the wrong host every ban/unban/ban-status/ban-history call failed with `UnknownHostException` (500 in the admin UI).
 
 - **Inter-service auth: shared secret** — `FmSocialClient` and `FmMainClient` authenticate to fm-social / finmates-main `/api/internal/**` endpoints via the `X-Internal-Secret` header (NOT a JWT — there is no token relay; the inbound admin JWT is not forwarded). Source value: `${fm-admin.internal-secret}` ← `${INTERNAL_SHARED_SECRET:dev-local-secret}`. In k8s, the env var is injected from the `fm-internal-secret` Secret. Both fm-admin and fm-social/finmates-main MUST be configured with the same `INTERNAL_SHARED_SECRET` in non-dev profiles. Dev profile falls back to `dev-local-secret` on all sides.
   - **Fail-fast at startup:** `InternalSecretValidator` (`com.finmates.admin.config`) runs in `@PostConstruct` and throws `IllegalStateException` if `fm-admin.internal-secret` is blank or equals `dev-local-secret` while the active profile is one of `k8s`, `prod`, `production`, `aws`. Spring Boot will refuse to start.

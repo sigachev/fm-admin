@@ -20,6 +20,13 @@ public class AdminUserDto {
     private String keycloakId;
     @JsonProperty("isActive")
     private boolean enabled;
+    @JsonProperty("emailVerified")
+    private boolean emailVerified;
+    private java.time.LocalDateTime lastLogin;
+    /** Heuristic, see BotDetector: points per signal, likelyBot from BotDetector.LIKELY_BOT. */
+    private int botScore;
+    private boolean likelyBot;
+    private java.util.List<String> botReasons;
     private OffsetDateTime deletedAt;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;

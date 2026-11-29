@@ -38,8 +38,36 @@ public class AdminUser {
     @Column(name = "is_active")
     private Boolean isActive = true;
 
+    /**
+     * Mirror of Keycloak's email_verified, written by finmates-main (verify link, UserSyncFilter). Read-only here so an
+     * admin save (enable/disable, delete) never overwrites it.
+     */
+    @Column(name = "email_verified", insertable = false, updatable = false)
+    private Boolean emailVerified;
+
+    /** users.last_login (timestamp without time zone, finmates-main). Read-only here; null = never signed in. */
+    @Column(name = "last_login", insertable = false, updatable = false)
+    private java.time.LocalDateTime lastLogin;
+
     @Column(name = "keycloak_id")
     private String keycloakId;
+
+    // Read-only profile/security fields owned by finmates-main, shown on the admin user page.
+    /** AuthProvider enum name: LOCAL, GOOGLE, KEYCLOAK, ... */
+    @Column(name = "provider", insertable = false, updatable = false)
+    private String provider;
+
+    @Column(name = "phone_number", insertable = false, updatable = false)
+    private String phoneNumber;
+
+    @Column(name = "timezone", insertable = false, updatable = false)
+    private String timezone;
+
+    @Column(name = "password_last_changed", insertable = false, updatable = false)
+    private java.time.LocalDateTime passwordLastChanged;
+
+    @Column(name = "login_alerts_enabled", insertable = false, updatable = false)
+    private Boolean loginAlertsEnabled;
 
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
