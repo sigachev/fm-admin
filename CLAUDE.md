@@ -137,7 +137,7 @@ Public paths: `/actuator/health`, `/v3/api-docs/**`, `/swagger-ui/**`, `/ui/**`
 
 ### User Management
 ```
-GET    /api/admin/users                   paginated user list (?search= &status=ACTIVE|DISABLED|DELETED &verified=true|false &createdFrom= &createdTo=
+GET    /api/admin/users                   paginated user list (?search= &status=ACTIVE|DISABLED|DELETED &verified=true|false &signedIn=true|false (last_login set) &createdFrom= &createdTo=
                                           ISO dates, UTC, inclusive; &sort=id|username|email|createdAt,asc|desc; default newest
                                           first; size capped at 100). search matches username, email, first and last name.
                                           is_active NULL counts as disabled. Filtering is a JPA Specification (AdminUserFilter).
