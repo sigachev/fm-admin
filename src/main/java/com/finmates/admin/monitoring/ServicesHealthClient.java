@@ -49,6 +49,7 @@ public class ServicesHealthClient {
             return switch (descriptor.healthType()) {
                 case ACTUATOR, KEYCLOAK_Q -> probeJsonHealth(descriptor);
                 case REDIS_PING -> probeRedisTcp(descriptor);
+                case HTTP_OK -> probeHttpOk(descriptor);
                 case NONE -> new HealthProbeResult(HealthStatus.UNKNOWN, "no probe configured");
             };
         } catch (RuntimeException e) {
@@ -84,6 +85,23 @@ public class ServicesHealthClient {
             return new HealthProbeResult(HealthStatus.UNKNOWN, "HTTP " + e.getStatusCode());
         } catch (HttpClientErrorException e) {
             // 401 / 403 / 404 — endpoint is secured or wrong path; we cannot tell.
+            return new HealthProbeResult(HealthStatus.UNKNOWN, "HTTP " + e.getStatusCode());
+        } catch (Exception e) {
+            return new HealthProbeResult(HealthStatus.UNKNOWN, e.getClass().getSimpleName());
+        }
+    }
+
+    /** 2xx = UP, 5xx = DOWN, anything else (4xx, no answer) = UNKNOWN. The body is ignored. */
+    private HealthProbeResult probeHttpOk(ServiceDescriptor descriptor) {
+        if (descriptor.healthUrl() == null) {
+            return new HealthProbeResult(HealthStatus.UNKNOWN, "healthUrl not configured");
+        }
+        try {
+            healthRestTemplate.getForEntity(descriptor.healthUrl(), String.class);
+            return new HealthProbeResult(HealthStatus.UP, null);
+        } catch (HttpServerErrorException e) {
+            return new HealthProbeResult(HealthStatus.DOWN, null);
+        } catch (HttpClientErrorException e) {
             return new HealthProbeResult(HealthStatus.UNKNOWN, "HTTP " + e.getStatusCode());
         } catch (Exception e) {
             return new HealthProbeResult(HealthStatus.UNKNOWN, e.getClass().getSimpleName());

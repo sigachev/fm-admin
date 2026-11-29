@@ -430,6 +430,9 @@ monitoring/                — Services dashboard (/api/admin/services/status|db
   PrometheusClient, ServicesHealthClient, ServicesRegistryConfig, TtlCache,
   dto/ (ServiceStatusDto, DbConnections*, ClusterAlertsResponseDto, ...), registry/ (ServiceDescriptor, HealthType),
   resolver/ (K8sPodServiceResolver: pod IP -> service via the k8s API; degrades to "unresolved" outside a pod)
+  New service on the dashboard = one line in `ServicesRegistryConfig` (k8s service name, DB, health URL, app label).
+  fm-content and fm-automation use their actuator; fm-mcp (no DB, actuator on an unpublished management port) is
+  probed via its public `/.well-known/oauth-protected-resource` with `HealthType.HTTP_OK` (2xx = UP).
 
 controller/
   AdminUser*              — CRUD + ban management (ban/unban/ban-history/ban-status)
