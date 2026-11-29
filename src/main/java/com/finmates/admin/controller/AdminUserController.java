@@ -36,10 +36,12 @@ public class AdminUserController {
             @RequestParam(required = false) String search,
             @RequestParam(required = false) AdminUserFilter.Status status,
             @RequestParam(required = false) Boolean verified,
+            @RequestParam(required = false) Boolean likelyBot,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
             @PageableDefault(size = 20) Pageable pageable) {
-        return userService.listUsers(new AdminUserFilter(search, status, verified, createdFrom, createdTo), pageable);
+        return userService.listUsers(new AdminUserFilter(search, status, verified, createdFrom, createdTo),
+                likelyBot, pageable);
     }
 
     /** {all, active, disabled, deleted, verified, unverified} for the same filters, for the tabs. */
@@ -50,6 +52,12 @@ public class AdminUserController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo) {
         return userService.countUsers(new AdminUserFilter(search, null, verified, createdFrom, createdTo));
+    }
+
+    /** Creates missing fm-social profiles for existing users. Idempotent. */
+    @PostMapping("/social-profiles/backfill")
+    public Map<String, Integer> backfillSocialProfiles() {
+        return userService.backfillSocialProfiles();
     }
 
     @GetMapping("/{id}")
