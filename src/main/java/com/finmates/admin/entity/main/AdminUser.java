@@ -45,6 +45,10 @@ public class AdminUser {
     @Column(name = "email_verified", insertable = false, updatable = false)
     private Boolean emailVerified;
 
+    /** users.last_login (timestamp without time zone, finmates-main). Read-only here; null = never signed in. */
+    @Column(name = "last_login", insertable = false, updatable = false)
+    private java.time.LocalDateTime lastLogin;
+
     @Column(name = "keycloak_id")
     private String keycloakId;
 

@@ -189,6 +189,21 @@ public class FmSocialClient {
         return response.getBody();
     }
 
+    // ── Profiles ──────────────────────────────────────────────────────────────
+
+    /**
+     * Creates missing fm-social profiles ({@code POST /api/internal/profiles/batch}, max 500 per call, idempotent).
+     * Each entry is {@code {userId, displayName}}. Returns how many profiles were created.
+     */
+    public int provisionProfiles(java.util.List<Map<String, Object>> entries) {
+        HttpHeaders headers = headersWithSecret();
+        headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        ResponseEntity<Map> response = restTemplate.exchange(socialUrl + "/api/internal/profiles/batch",
+                HttpMethod.POST, new HttpEntity<>(entries, headers), Map.class);
+        Object created = response.getBody() == null ? null : response.getBody().get("created");
+        return created instanceof Number n ? n.intValue() : 0;
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private HttpEntity<Void> entityWithSecret() {
