@@ -219,6 +219,18 @@ public class AdminModerationService {
         return result;
     }
 
+    /** Not @Transactional: the audit row is best-effort and must not undo the change already made in main. */
+    public Map<String, Object> setEmailVerified(Long userId, boolean verified, Jwt actorJwt) {
+        Map<String, Object> result = mainClient.setEmailVerified(userId, verified, resolveActorDbId(actorJwt));
+        try {
+            auditLogService.record(verified ? AuditAction.USER_EMAIL_VERIFIED : AuditAction.USER_EMAIL_UNVERIFIED,
+                    AuditTargetType.USER, userId, "User #" + userId, null, actorJwt);
+        } catch (Exception e) {
+            log.warn("Could not write audit row for email-verified change on user {}: {}", userId, e.getMessage());
+        }
+        return result;
+    }
+
     public List<UserBanResponse> getBanHistory(Long userId) {
         return mainClient.getBanHistory(userId);
     }

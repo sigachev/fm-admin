@@ -98,6 +98,19 @@ public class FmMainClient {
         return response.getBody();
     }
 
+    // ── Email verified (admin override) ───────────────────────────────────────
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> setEmailVerified(Long userId, boolean verified, Long adminUserId) {
+        String url = mainUrl + "/api/internal/users/" + userId + "/email-verified";
+        HttpHeaders headers = headersWithSecret();
+        if (adminUserId != null) headers.set("X-Admin-User-Id", String.valueOf(adminUserId));
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<Map> response = restTemplate.exchange(
+                url, HttpMethod.PUT, new HttpEntity<>(Map.of("verified", verified), headers), Map.class);
+        return response.getBody();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private HttpEntity<Void> entityWithSecret() {

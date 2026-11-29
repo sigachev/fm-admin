@@ -238,6 +238,9 @@ POST   /api/admin/users/{id}/ban          ban user { "banType": "SUSPENSION|PERM
 POST   /api/admin/users/{id}/unban        lift active ban; records USER_UNBANNED audit
 GET    /api/admin/users/{id}/ban-history  all bans for user (newest first)
 GET    /api/admin/users/{id}/ban-status   current ban status { banned, banType, expiresAt }
+PUT    /api/admin/users/{id}/email-verified  { "verified": bool } → finmates-main PUT /api/internal/users/{id}/email-verified
+                                       (Keycloak + users.email_verified; true also creates the fm-social profile).
+                                       Audit USER_EMAIL_VERIFIED / USER_EMAIL_UNVERIFIED, best-effort.
 ```
 
 ### Moderation — Reports (Prompt 6b — proxies to fm-social /api/internal/reports/*)

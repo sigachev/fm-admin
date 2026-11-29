@@ -116,6 +116,20 @@ public class AdminUserController {
         return moderationService.unbanUser(id, jwt);
     }
 
+    public record EmailVerifiedRequest(Boolean verified) {}
+
+    /** Mark the user's email verified or not verified (Keycloak + main DB, via finmates-main). */
+    @PutMapping("/{id}/email-verified")
+    public Map<String, Object> setEmailVerified(
+            @PathVariable Long id,
+            @RequestBody EmailVerifiedRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        if (request == null || request.verified() == null) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "verified is required");
+        }
+        return moderationService.setEmailVerified(id, request.verified(), jwt);
+    }
+
     @GetMapping("/{id}/ban-history")
     public List<UserBanResponse> banHistory(@PathVariable Long id) {
         return moderationService.getBanHistory(id);
