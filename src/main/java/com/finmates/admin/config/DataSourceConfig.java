@@ -81,7 +81,7 @@ public class DataSourceConfig {
         ), null);
     }
 
-    // ── Main datasource (finmates DB — users, admin_news) ────────────────────────────
+    // ── Main datasource (finmates DB — users, audit_log) ────────────────────────────
 
     @Primary
     @Bean("mainDataSource")
