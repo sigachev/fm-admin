@@ -14,12 +14,12 @@ Java: 21, Spring Boot 3.3.5
 
 ## Service Purpose
 
-Admin-only backend for managing users, portfolios, trades, news, and token/asset metadata across the platform. All endpoints require `ROLE_ADMIN` JWT claim.
+Admin-only backend for managing users, moderation and token/asset metadata across the platform. All endpoints require `ROLE_ADMIN` JWT claim.
 
 **Data ownership model:**
-- `main` DB — read-only on `users`, read-write on `admin_news` + `audit_log` (V11/V15 in finmates-main)
+- `main` DB — read-only on `users`, read-write on `audit_log` (V15 in finmates-main)
 - ~~`crypto` DB~~ — no longer used (2026-11-21): finmates-crypto V27 "verified leaderboard drop virtual trading" dropped `portfolios` / `portfolio_trades` / `portfolio_positions`, so fm-admin's portfolio/trade/position admin and the crypto datasource were removed.
-- `crypto_data` DB — read-write on `asset`, `news_article`, `news_source`; admin news is **mirrored** here via `AdminNewsService` for public display (best-effort, non-blocking)
+- `crypto_data` DB — read-write on `asset` and `source_ticker_config`
 
 **Do NOT modify user, portfolio, or trade schemas directly.** All schema changes in those databases must be made in their respective services (`finmates-main`, `finmates-crypto`, `fm-crypto-aggregator`).
 
@@ -59,13 +59,6 @@ actorJwt.getSubject() → keycloakId → DB lookup → actorUserId
 - Calls go to the aggregator's `/internal/v1/**` with `X-Internal-Secret` (same `fm-admin.internal-secret`) plus `X-Service-Name: fm-admin` (see `AggregatorClient.internalHeaders()`). The aggregator has NO public write endpoints any more; never call `/api/v1/discovery/*` (removed).
 - Always handle source unavailability gracefully — external services may be down
 
-### News Mirroring Pattern
-When writing to `admin_news` in main DB:
-1. Service saves to `AdminNewsRepository` (main DB) in primary transaction
-2. `AdminNewsService.mirrorToAggregator()` is called asynchronously or best-effort
-3. If mirroring fails, log and continue — do NOT rollback the admin write
-4. The FinMates news source (ID 1) in aggregator DB is the target for all mirrored articles
-
 ## Build & Run
 
 ```bash
@@ -96,8 +89,8 @@ Connects to TWO databases (main + crypto_data). The crypto datasource was remove
 
 | Datasource | DB | Ownership | Tables used | DDL Mode |
 |------------|-----|-----------|-------------|----------|
-| `mainDataSource` (@Primary) | `main` (finmates-main) | Read-only users; Read-write news + audit_log | `users`, `admin_news`, `audit_log` | `ddl-auto=update` (dev) / `validate` (k8s) |
-| `aggregatorDataSource` | `crypto_data` (fm-crypto-aggregator) | Read-write (owns asset + news tables) | `asset`, `news_article`, `news_source`, `asset_price_*` | `ddl-auto=none` |
+| `mainDataSource` (@Primary) | `main` (finmates-main) | Read-only users; read-write audit_log | `users`, `audit_log` | `ddl-auto=update` (dev) / `validate` (k8s) |
+| `aggregatorDataSource` | `crypto_data` (fm-crypto-aggregator) | Read-write (asset tables) | `asset`, `source_ticker_config`, `asset_price_*` | `ddl-auto=none` |
 
 ### Database conventions
 
@@ -107,11 +100,8 @@ Connects to TWO databases (main + crypto_data). The crypto datasource was remove
 - **JSONB columns** must use `@JdbcTypeCode(SqlTypes.JSON)` on the entity field; map them to `Map<String, Object>` rather than `String`. Plain `String` binds as varchar and PostgreSQL rejects it on a `jsonb` column.
 - **Crypto and aggregator datasources stay at `ddl-auto=none`** — their schemas are owned by finmates-crypto (Flyway) and fm-crypto-aggregator (Flyway) respectively. Do NOT enable Hibernate DDL on those EMFs from this service.
 
-**Flyway is DISABLED** in fm-admin — this service never runs migrations. The `admin_news` table in `main` DB was created by a direct SQL execute (V11__admin_news.sql from finmates-main). When deploying to a new environment, ensure all three databases exist and the `admin_news` table in `main` is created via:
-```bash
-psql -h <host> -U postgres -d main -f finmates-main/src/main/resources/db/migration/V11__admin_news.sql
-```
-All other schemas are managed by their owning services (finmates-main for users, finmates-crypto for portfolios, fm-crypto-aggregator for assets/prices/news).
+**Flyway is DISABLED** in fm-admin — this service never runs migrations.
+All other schemas are managed by their owning services (finmates-main for users, finmates-crypto for portfolios, fm-crypto-aggregator for assets/prices).
 
 ## Triple Datasource Architecture
 
@@ -130,13 +120,12 @@ All JPA infrastructure is configured manually across three config classes:
 - `aggregatorDataSource` / `aggregatorEntityManagerFactory` / `aggregatorTransactionManager`
 - Entity scan package: `entity.aggregator` → crypto_data DB
 - Repository scan package: `repository.aggregator`
-- Manages `AdminAsset`, `AggregatorNewsSource`, `AggregatorNewsArticle`, `AggregatorSourceTickerConfig`
+- Manages `AdminAsset`, `AggregatorSourceTickerConfig`
 
 **Transaction management:**
 - Read-only methods (no `@Transactional`) → default to `mainTransactionManager` (@Primary)
 - Crypto DB writes (portfolio/position deletes) → `@Transactional("cryptoTransactionManager")`
-- Aggregator writes (token/asset/news mirroring) → `@Transactional("aggregatorTransactionManager")`
-- News CRUD (main DB writes) → no explicit TM needed (uses @Primary)
+- Aggregator writes (token/asset) → `@Transactional("aggregatorTransactionManager")`
 
 ## Security
 
@@ -161,14 +150,6 @@ PUT    /api/admin/users/{id}/password     reset user password via Keycloak { "pa
 
 ### Portfolio & Trade Management
 Removed 2026-11-21 with virtual trading (finmates-crypto V27 dropped the tables).
-
-### News Management (mirrored to public feed)
-```
-GET    /api/admin/news                    news articles (newest first)
-POST   /api/admin/news                    create article (mirrors to crypto_data)
-PUT    /api/admin/news/{id}               update article (mirrors to crypto_data)
-DELETE /api/admin/news/{id}              delete article (deletes from crypto_data)
-```
 
 ### Token & Asset Management
 ```
@@ -219,7 +200,7 @@ GET    /api/admin/tokens/sources/available   available tokens from a source (?so
 ### Platform Statistics
 ```
 GET    /api/admin/stats                   platform-wide counts: totalUsers, activeUsers (not deleted), deletedUsers,
-                                          newUsersToday / ThisWeek / Last7Days, loggedInLast7Days, news, tokens.
+                                          newUsersToday / ThisWeek / Last7Days, loggedInLast7Days, tokens.
                                           loggedInLast7Days is a native count on users.last_login (column deliberately
                                           NOT mapped on AdminUser: timestamp without tz, owned by finmates-main)
 ```
@@ -280,26 +261,10 @@ Tracks how each data source names/maps tokens via `AggregatorSourceTickerConfig`
 // /internal calls send X-Internal-Secret (INTERNAL_SHARED_SECRET) — the aggregator's gate checks it.
 ```
 
-## Admin News Mirroring to Public Feed
-
-When an admin creates/updates/deletes news via `/api/admin/news`:
-1. Changes persist to `main.admin_news` (finmates-main DB)
-2. `AdminNewsService` **mirrors** the changes to `crypto_data.news_article` (best-effort, non-blocking)
-   - Uses `AggregatorNewsSourceRepository` + `AggregatorNewsArticleRepository` (JPA)
-   - "FinMates" source (tier=0) seeded by V5 migration in fm-crypto-aggregator
-   - Admin article ID stored as `external_id` for deduplication
-   - Failures logged but don't rollback the admin DB write
-3. Frontend fetches from `/api/news` (fm-crypto-data), which reads both RSS + mirrored admin articles
-4. Detail page shows `content` field + link to original URL
-
-**Important:** Do NOT modify `news_article` or `news_source` tables directly in `crypto_data` DB. All admin news goes through this mirroring flow.
-
 ## Entity Notes
 
 ### Main DB Entities
 - `AdminUser.isActive` → `is_active` column in `users` table; `isActive=false` + `deletedAt=now()` = soft delete
-- `AdminNewsArticle.symbols` — stored as comma-separated string ("BTC,ETH"); parsed to `List<String>` in `AdminNewsService`
-- `AdminNewsArticle.content` — custom editorial summary (not copied from external sources); mirrored to `news_article.content`
 
 ### Crypto DB Entities
 - `AdminPortfolio.type` / `.provider` — stored as VARCHAR in DB (EnumType.STRING in finmates-crypto)
@@ -310,7 +275,6 @@ When an admin creates/updates/deletes news via `/api/admin/news`:
 - `AggregatorSourceTickerConfig` — maps canonical symbol ("ETH") to source-specific ticker ("ETHUSDT", "ETHUSD", etc.)
   - Primary key: (sourceId, symbol)
   - Allows each data source to use different naming conventions
-- `AggregatorNewsSource` / `AggregatorNewsArticle` — mirrors of public news feed; admin articles stored with `source_id=1` ("FinMates")
 
 ## Keycloak Integration
 
@@ -399,32 +363,29 @@ config/
   CryptoRepositoryConfig.java        — @EnableJpaRepositories for crypto DB
   SecurityConfig.java                — JWT auth, CORS, role extraction from realm_access/resource_access
   KeycloakAdminProvider.java         — Keycloak admin client for password resets
-  SchemaInitializer.java             — Initialize FinMates news source on startup
 
 entity/
-  main/        AdminUser, AdminNewsArticle, AuditLog (+ AuditAction, AuditTargetType enums)
+  main/        AdminUser, AuditLog (+ AuditAction, AuditTargetType enums)
   crypto/      AdminPortfolio, AdminTrade, AdminPosition
-  aggregator/  AdminAsset, AggregatorNewsSource, AggregatorNewsArticle, AggregatorSourceTickerConfig
+  aggregator/  AdminAsset, AggregatorSourceTickerConfig
 
 repository/
-  main/        AdminUserRepository (+ findByKeycloakId), AdminNewsRepository, AuditLogRepository
+  main/        AdminUserRepository (+ findByKeycloakId), AuditLogRepository
   crypto/      AdminPortfolioRepository, AdminTradeRepository, AdminPositionRepository
-  aggregator/  AdminAssetRepository, AggregatorNewsSourceRepository, AggregatorNewsArticleRepository,
-               AggregatorSourceTickerConfigRepository
+  aggregator/  AdminAssetRepository, AggregatorSourceTickerConfigRepository
 
 client/
   FmSocialClient   — RestTemplate client for fm-social /api/internal/** (X-Internal-Secret header)
   FmMainClient     — RestTemplate client for finmates-main /api/internal/** (X-Internal-Secret header)
 
 service/
-  Admin*Service        — Business logic for users, portfolios, trades, positions, news, stats
+  Admin*Service        — Business logic for users, portfolios, trades, positions, stats
   AdminModerationService — Orchestrates report resolution, content removal, user bans + writes audit
   AuditLogService      — Writes + queries audit_log (main DB, @Primary TM, Specification-based search)
   AdminKeycloakService — Password reset via Keycloak admin client
   AdminTokenService    — Token CRUD and discovery
   AdminSourceTickerService  — Source ticker mapping management
   TokenDiscoveryService     — Discover tokens from connected sources
-  AdminNewsService     — News CRUD + mirroring to crypto_data DB
   AggregatorClient     — Internal REST client for aggregator service health checks
 
 dto/
@@ -452,7 +413,7 @@ controller/
   AdminAuditController    — Audit log search and user history
   AdminPortfolio*, AdminTrade*, AdminPosition* — Portfolio/trade endpoints
   AdminToken*, AdminTokenSource*  — Token/asset/source management endpoints
-  AdminNews*, AdminStats*         — News + stats endpoints
+  AdminStats*                     — Stats endpoints
 ```
 
 
@@ -520,3 +481,10 @@ Override path: set `CLAUDE_MEM_DATA_DIR` env var or edit `~/.claude-mem/settings
 
 ### What is stored
 The SessionStart hook auto-records a summary of each session (decisions made, bugs fixed, files changed). Observations are tagged with timestamps and session IDs visible in the session-start context block.
+
+## News removed (2026-11-28)
+
+The old news engine is gone: `/api/admin/news`, `AdminNewsService` (and its copy into `crypto_data.news_article`),
+the `admin_news` / aggregator news entities, `SchemaInitializer` (it only altered `admin_news`) and the
+`totalNewsArticles` stat. Articles are managed in fm-content (`/api/content/admin/**`) from the frontend's
+Content section. `admin_news` in the main DB is dropped by hand (no Flyway there).

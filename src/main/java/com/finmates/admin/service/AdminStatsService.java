@@ -1,7 +1,6 @@
 package com.finmates.admin.service;
 
 import com.finmates.admin.dto.AdminStatsDto;
-import com.finmates.admin.repository.main.AdminNewsRepository;
 import com.finmates.admin.repository.main.AdminUserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,7 +13,6 @@ import java.time.temporal.ChronoUnit;
 public class AdminStatsService {
 
     private final AdminUserRepository userRepository;
-    private final AdminNewsRepository newsRepository;
     private final AdminTokenService tokenService;
 
     public AdminStatsDto getStats() {
@@ -29,7 +27,6 @@ public class AdminStatsService {
         long loggedInLast7Days = userRepository.countLoggedInWithinDays(7);
         long deletedUsers = userRepository.countByDeletedAtIsNotNull();
         long notDeleted = userRepository.countByDeletedAtIsNull();
-        long totalNewsArticles = newsRepository.count();
         long totalTokens = tokenService.getTotalTokenCount();
         long activeTokens = tokenService.getActiveTokenCount();
 
@@ -42,7 +39,6 @@ public class AdminStatsService {
         dto.setNewUsersLast7Days(newUsersLast7Days);
         dto.setLoggedInLast7Days(loggedInLast7Days);
         dto.setDeletedUsers(deletedUsers);
-        dto.setTotalNewsArticles(totalNewsArticles);
         dto.setTotalTokens(totalTokens);
         dto.setActiveTokens(activeTokens);
         return dto;

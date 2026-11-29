@@ -21,7 +21,6 @@ public class AdminStatsDto {
     /** Users who logged in during the last 7 days. */
     private long loggedInLast7Days;
     private long deletedUsers;
-    private long totalNewsArticles;
     private long totalTokens;
     private long activeTokens;
 }
