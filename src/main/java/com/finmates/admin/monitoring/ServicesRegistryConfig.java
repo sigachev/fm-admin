@@ -29,6 +29,10 @@ import java.util.List;
  *       attributes every one of its rows.</li>
  * </ul>
  *
+ * <p><b>fm-mcp note:</b> its actuator lives on a separate management port (8096) that its k8s Service does not
+ * publish, and its public port denies {@code /actuator/**}. It is probed through its public OAuth metadata
+ * document instead ({@link HealthType#HTTP_OK}: 200 = up). It has no database.
+ *
  * <p><b>crypto-aggregator note:</b> uses an R2DBC pool
  * ({@code application_name=r2dbc-postgresql}) plus a JDBC Flyway connection at
  * startup. The per-service count is the sum of both — this is intentional,
@@ -49,6 +53,9 @@ public class ServicesRegistryConfig {
                 new ServiceDescriptor("social",            "fm-social",            "social",      "http://social/actuator/health",            HealthType.ACTUATOR,   "social"),
                 new ServiceDescriptor("trading",           "fm-trading",           "trading",     "http://trading/actuator/health",           HealthType.ACTUATOR,   "trading"),
                 new ServiceDescriptor("uniswap",           "fm-uniswap",           "uniswap",     "http://uniswap/actuator/health",           HealthType.ACTUATOR,   "uniswap"),
+                new ServiceDescriptor("content",           "fm-content",           "content",     "http://content/actuator/health",           HealthType.ACTUATOR,   "content"),
+                new ServiceDescriptor("automation",        "fm-automation",        "automation",  "http://automation/actuator/health",        HealthType.ACTUATOR,   "automation"),
+                new ServiceDescriptor("fm-mcp",            "fm-mcp",               null,          "http://fm-mcp/.well-known/oauth-protected-resource", HealthType.HTTP_OK, "fm-mcp"),
                 new ServiceDescriptor("admin-panel",       "fm-admin (self)",      null,          "http://admin-panel/actuator/health",       HealthType.ACTUATOR,   "admin-panel"),
                 new ServiceDescriptor("keycloak",          "keycloak",             null,          "http://keycloak/q/health",                 HealthType.KEYCLOAK_Q, "keycloak"),
                 new ServiceDescriptor("redis",             "redis",                null,          null,                                       HealthType.REDIS_PING, "redis")
