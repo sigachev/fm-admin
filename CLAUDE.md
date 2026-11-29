@@ -371,6 +371,9 @@ The `JwtDecoder` fetches the Keycloak JWKS (`https://auth.finmates.com/realms/fi
 
 - **fm-admin has no WebFlux dependency — use RestTemplate, not WebClient** — `pom.xml` only has `spring-boot-starter-web`. `FmSocialClient` and `FmMainClient` follow the same RestTemplate pattern as `AggregatorClient`. Adding `spring-boot-starter-webflux` would conflict with the existing MVC setup. Do NOT add it unless WebFlux is explicitly needed.
 
+- **finmates-main's k8s Service is `main`, not `finmates-main`**: `FM_MAIN_URL` in `deployment.yaml` must be `http://main`.
+  With the wrong host every ban/unban/ban-status/ban-history call failed with `UnknownHostException` (500 in the admin UI).
+
 - **Inter-service auth: shared secret** — `FmSocialClient` and `FmMainClient` authenticate to fm-social / finmates-main `/api/internal/**` endpoints via the `X-Internal-Secret` header (NOT a JWT — there is no token relay; the inbound admin JWT is not forwarded). Source value: `${fm-admin.internal-secret}` ← `${INTERNAL_SHARED_SECRET:dev-local-secret}`. In k8s, the env var is injected from the `fm-internal-secret` Secret. Both fm-admin and fm-social/finmates-main MUST be configured with the same `INTERNAL_SHARED_SECRET` in non-dev profiles. Dev profile falls back to `dev-local-secret` on all sides.
   - **Fail-fast at startup:** `InternalSecretValidator` (`com.finmates.admin.config`) runs in `@PostConstruct` and throws `IllegalStateException` if `fm-admin.internal-secret` is blank or equals `dev-local-secret` while the active profile is one of `k8s`, `prod`, `production`, `aws`. Spring Boot will refuse to start.
   - **Startup log:** on every successful startup the validator logs `Internal shared secret configured (length=N, profile=X)` at INFO. `FmSocialClient` constructor also logs `FmSocialClient initialized: baseUrl=…, internalSecretLength=N`. The secret value is NEVER logged — only its length.
