@@ -35,19 +35,21 @@ public class AdminUserController {
     public Page<AdminUserDto> listUsers(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) AdminUserFilter.Status status,
+            @RequestParam(required = false) Boolean verified,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
             @PageableDefault(size = 20) Pageable pageable) {
-        return userService.listUsers(new AdminUserFilter(search, status, createdFrom, createdTo), pageable);
+        return userService.listUsers(new AdminUserFilter(search, status, verified, createdFrom, createdTo), pageable);
     }
 
-    /** {all, active, disabled, deleted} for the same search and date range, for the status tabs. */
+    /** {all, active, disabled, deleted, verified, unverified} for the same filters, for the tabs. */
     @GetMapping("/counts")
     public Map<String, Long> countUsers(
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) Boolean verified,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo) {
-        return userService.countUsers(new AdminUserFilter(search, null, createdFrom, createdTo));
+        return userService.countUsers(new AdminUserFilter(search, null, verified, createdFrom, createdTo));
     }
 
     @GetMapping("/{id}")
