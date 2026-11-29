@@ -30,6 +30,7 @@ public class AdminUserController {
     private final AdminUserService userService;
     private final AdminKeycloakService keycloakService;
     private final AdminModerationService moderationService;
+    private final com.finmates.admin.service.AdminUserInsightsService insightsService;
 
     @GetMapping
     public Page<AdminUserDto> listUsers(
@@ -63,6 +64,12 @@ public class AdminUserController {
     @GetMapping("/{id}")
     public AdminUserDetailDto getUser(@PathVariable Long id) {
         return userService.getUser(id);
+    }
+
+    /** Keycloak account + sessions, verified wallets and follow counts. Each section null when its source is down. */
+    @GetMapping("/{id}/insights")
+    public com.finmates.admin.dto.AdminUserInsightsDto getInsights(@PathVariable Long id) {
+        return insightsService.getInsights(id);
     }
 
     @PutMapping("/{id}/enabled")

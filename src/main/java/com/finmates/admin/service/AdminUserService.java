@@ -92,6 +92,11 @@ public class AdminUserService {
 
         AdminUserDetailDto dto = new AdminUserDetailDto();
         copyFields(user, dto);
+        dto.setProvider(user.getProvider());
+        dto.setPhoneNumber(user.getPhoneNumber());
+        dto.setTimezone(user.getTimezone());
+        dto.setPasswordLastChanged(user.getPasswordLastChanged());
+        dto.setLoginAlertsEnabled(user.getLoginAlertsEnabled());
         return dto;
     }
 
