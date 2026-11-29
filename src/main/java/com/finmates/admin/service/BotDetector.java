@@ -79,7 +79,7 @@ public final class BotDetector {
         if (word.length() < 5) return false;
         if (CONSONANT_RUN.matcher(word).find()) return true;
         long vowels = VOWEL.matcher(word).results().count();
-        return vowels * 6 < word.length(); // under ~17% vowels ("Schwarzkopf" has 18%)
+        return vowels * 8 < word.length(); // under 12.5% vowels ("Schmidt" has 14%, "Schwarzkopf" 18%)
     }
 
     private static boolean hasRealName(String first, String last) {
