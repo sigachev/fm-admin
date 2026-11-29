@@ -159,7 +159,7 @@ GET    /api/admin/users/counts            {all, active, disabled, deleted} for t
                                           &likelyBot=true|false: heuristic, applied in memory after the SQL filters
                                           (BotDetector; fine to ~50k users). Each item carries lastLogin, botScore,
                                           likelyBot, botReasons. /counts also returns likelyBots.
-POST   /api/admin/users/social-profiles/backfill  create missing fm-social profiles for all non-deleted users
+POST   /api/admin/users/social-profiles/backfill  create missing fm-social profiles for verified, non-deleted users
                                           (fm-social POST /api/internal/profiles/batch, 500 per call, idempotent)
 GET    /api/admin/users/{id}              user detail
 PUT    /api/admin/users/{id}/enabled      toggle isActive { "enabled": true/false }
@@ -377,7 +377,7 @@ The `JwtDecoder` fetches the Keycloak JWKS (`https://auth.finmates.com/realms/fi
 - **fm-admin has no WebFlux dependency — use RestTemplate, not WebClient** — `pom.xml` only has `spring-boot-starter-web`. `FmSocialClient` and `FmMainClient` follow the same RestTemplate pattern as `AggregatorClient`. Adding `spring-boot-starter-webflux` would conflict with the existing MVC setup. Do NOT add it unless WebFlux is explicitly needed.
 
 - **Bot detection is a hint, not an action** (`service/BotDetector`, test `BotDetectorTest`). Points: random-looking name
-  3 (5+ consonants in a row, or under ~17% vowels), Gmail local part with 3+ dots 2, email not verified 2, name not in the
+  3 (5+ consonants in a row, or under 12.5% vowels), Gmail local part with 3+ dots 2, email not verified 2, name not in the
   email 1, never signed in 1. `likelyBot` at 5+. Thresholds were picked so real names like Schmidt / Schwarzkopf /
   Krzysztof and a real but not-yet-verified user with an unrelated email stay below 5. Tune there, keep the test cases.
 - **finmates-main's k8s Service is `main`, not `finmates-main`**: `FM_MAIN_URL` in `deployment.yaml` must be `http://main`.
