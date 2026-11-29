@@ -161,7 +161,14 @@ GET    /api/admin/users/counts            {all, active, disabled, deleted} for t
                                           likelyBot, botReasons. /counts also returns likelyBots.
 POST   /api/admin/users/social-profiles/backfill  create missing fm-social profiles for verified, non-deleted users
                                           (fm-social POST /api/internal/profiles/batch, 500 per call, idempotent)
-GET    /api/admin/users/{id}              user detail
+GET    /api/admin/users/{id}              user detail (+ provider, phoneNumber, timezone, passwordLastChanged,
+                                          loginAlertsEnabled: read-only columns of finmates-main's users row)
+GET    /api/admin/users/{id}/insights     {keycloak, wallets, social}, fetched in parallel, each null when its source
+                                          fails (8 s cap): Keycloak account (enabled, required actions, credential
+                                          types, Google/other linked logins, live sessions with IP), verified wallets
+                                          (finmates-crypto /api/internal/wallets/{id}/linked, FM_CRYPTO_URL=http://crypto),
+                                          follower/following/mate counts (fm-social internal follows API).
+                                          AdminUserInsightsService + UserInsightsClient (healthRestTemplate, 5 s read).
 PUT    /api/admin/users/{id}/enabled      toggle isActive { "enabled": true/false }
 DELETE /api/admin/users/{id}              soft delete (sets deleted_at, isActive=false)
 PUT    /api/admin/users/{id}/password     reset user password via Keycloak { "password": "..." }

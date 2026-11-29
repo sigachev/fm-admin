@@ -52,6 +52,23 @@ public class AdminUser {
     @Column(name = "keycloak_id")
     private String keycloakId;
 
+    // Read-only profile/security fields owned by finmates-main, shown on the admin user page.
+    /** AuthProvider enum name: LOCAL, GOOGLE, KEYCLOAK, ... */
+    @Column(name = "provider", insertable = false, updatable = false)
+    private String provider;
+
+    @Column(name = "phone_number", insertable = false, updatable = false)
+    private String phoneNumber;
+
+    @Column(name = "timezone", insertable = false, updatable = false)
+    private String timezone;
+
+    @Column(name = "password_last_changed", insertable = false, updatable = false)
+    private java.time.LocalDateTime passwordLastChanged;
+
+    @Column(name = "login_alerts_enabled", insertable = false, updatable = false)
+    private Boolean loginAlertsEnabled;
+
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 

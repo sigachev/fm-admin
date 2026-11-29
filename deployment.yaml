@@ -33,6 +33,8 @@ spec:
               value: "http://social"
             - name: FM_MAIN_URL
               value: "http://main"   # finmates-main k8s Service is named main
+            - name: FM_CRYPTO_URL
+              value: "http://crypto"   # finmates-crypto k8s Service is named crypto
             - name: INTERNAL_SHARED_SECRET
               valueFrom:
                 secretKeyRef:
