@@ -149,7 +149,7 @@ GET    /api/admin/users/counts            {all, active, disabled, deleted} for t
                                           (BotDetector; fine to ~50k users). Each item carries lastLogin, botScore,
                                           likelyBot, botReasons. /counts also returns likelyBots.
 POST   /api/admin/users/social-profiles/backfill  create missing fm-social profiles for verified, non-deleted users
-                                          (fm-social POST /api/internal/profiles/batch, 500 per call, idempotent)
+                                          (fm-social POST /api/internal/profiles/batch, 500 per call, idempotent); returns {checked, created, skippedUnverified}
 GET    /api/admin/users/{id}              user detail (+ provider, phoneNumber, timezone, passwordLastChanged,
                                           loginAlertsEnabled: read-only columns of finmates-main's users row)
 GET    /api/admin/users/{id}/insights     {keycloak, wallets, social}, fetched in parallel, each null when its source

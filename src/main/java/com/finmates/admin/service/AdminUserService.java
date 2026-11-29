@@ -125,8 +125,8 @@ public class AdminUserService {
      * finmates-main created profiles at sign-up and never signed in). Safe to run again.
      */
     public Map<String, Integer> backfillSocialProfiles() {
-        List<Map<String, Object>> entries = userRepository.findAll().stream()
-                .filter(u -> u.getDeletedAt() == null)
+        List<AdminUser> live = userRepository.findAll().stream().filter(u -> u.getDeletedAt() == null).toList();
+        List<Map<String, Object>> entries = live.stream()
                 .filter(u -> Boolean.TRUE.equals(u.getEmailVerified())) // unverified get one when they verify
                 .map(u -> Map.<String, Object>of("userId", u.getId(),
                         "displayName", displayName(u.getFirstName(), u.getLastName(), u.getUsername())))
@@ -136,7 +136,7 @@ public class AdminUserService {
             created += fmSocialClient.provisionProfiles(entries.subList(i, Math.min(i + PROFILE_BATCH, entries.size())));
         }
         log.info("Social profile backfill: {} users checked, {} profiles created", entries.size(), created);
-        return Map.of("checked", entries.size(), "created", created);
+        return Map.of("checked", entries.size(), "created", created, "skippedUnverified", live.size() - entries.size());
     }
 
     /** Same rule as finmates-main's FmSocialClient.displayNameFor: "First Last", else the username. */
