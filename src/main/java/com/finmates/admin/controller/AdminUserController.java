@@ -3,11 +3,13 @@ package com.finmates.admin.controller;
 import com.finmates.admin.dto.*;
 import com.finmates.admin.service.AdminKeycloakService;
 import com.finmates.admin.service.AdminModerationService;
+import com.finmates.admin.service.AdminUserFilter;
 import com.finmates.admin.service.AdminUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -31,8 +34,20 @@ public class AdminUserController {
     @GetMapping
     public Page<AdminUserDto> listUsers(
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) AdminUserFilter.Status status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
             @PageableDefault(size = 20) Pageable pageable) {
-        return userService.listUsers(search, pageable);
+        return userService.listUsers(new AdminUserFilter(search, status, createdFrom, createdTo), pageable);
+    }
+
+    /** {all, active, disabled, deleted} for the same search and date range, for the status tabs. */
+    @GetMapping("/counts")
+    public Map<String, Long> countUsers(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo) {
+        return userService.countUsers(new AdminUserFilter(search, null, createdFrom, createdTo));
     }
 
     @GetMapping("/{id}")

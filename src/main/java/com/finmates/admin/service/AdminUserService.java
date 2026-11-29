@@ -7,13 +7,19 @@ import com.finmates.admin.repository.main.AdminUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -22,13 +28,30 @@ public class AdminUserService {
 
     private final AdminUserRepository userRepository;
 
-    public Page<AdminUserDto> listUsers(String search, Pageable pageable) {
-        if (search != null && !search.isBlank()) {
-            return userRepository
-                    .findByUsernameContainingIgnoreCaseOrEmailContainingIgnoreCase(search, search, pageable)
-                    .map(this::toDto);
+    private static final Set<String> SORTABLE = Set.of("id", "username", "email", "createdAt");
+    private static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id"));
+
+    public Page<AdminUserDto> listUsers(AdminUserFilter filter, Pageable pageable) {
+        return userRepository.findAll(filter.toSpec(), safeSort(pageable)).map(this::toDto);
+    }
+
+    /** Per-status counts for the current search and date range (the status filter itself is ignored). */
+    public Map<String, Long> countUsers(AdminUserFilter filter) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put("all", userRepository.count(filter.withStatus(null).toSpec()));
+        for (AdminUserFilter.Status s : AdminUserFilter.Status.values()) {
+            counts.put(s.name().toLowerCase(Locale.ROOT), userRepository.count(filter.withStatus(s).toSpec()));
         }
-        return userRepository.findAll(pageable).map(this::toDto);
+        return counts;
+    }
+
+    /** Only whitelisted properties; an unknown sort key would be a 500. Default: newest first. */
+    static Pageable safeSort(Pageable pageable) {
+        Sort sort = Sort.by(pageable.getSort().stream()
+                .filter(o -> SORTABLE.contains(o.getProperty()))
+                .toList());
+        return PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), 100),
+                sort.isSorted() ? sort.and(Sort.by(Sort.Direction.DESC, "id")) : DEFAULT_SORT);
     }
 
     public AdminUserDetailDto getUser(Long id) {
