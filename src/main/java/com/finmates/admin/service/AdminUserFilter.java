@@ -16,17 +16,18 @@ import java.util.Locale;
  * disabled / not verified, matching
  * how the list renders it. Dates are UTC days, both ends inclusive.
  */
-public record AdminUserFilter(String search, Status status, Boolean verified, LocalDate createdFrom, LocalDate createdTo) {
+public record AdminUserFilter(String search, Status status, Boolean verified, Boolean signedIn,
+                              LocalDate createdFrom, LocalDate createdTo) {
 
     public enum Status { ACTIVE, DISABLED, DELETED }
 
     /** Same filter without the status, for the per-status counts. */
     public AdminUserFilter withStatus(Status next) {
-        return new AdminUserFilter(search, next, verified, createdFrom, createdTo);
+        return new AdminUserFilter(search, next, verified, signedIn, createdFrom, createdTo);
     }
 
     public AdminUserFilter withVerified(Boolean next) {
-        return new AdminUserFilter(search, status, next, createdFrom, createdTo);
+        return new AdminUserFilter(search, status, next, signedIn, createdFrom, createdTo);
     }
 
     public Specification<AdminUser> toSpec() {
@@ -58,6 +59,10 @@ public record AdminUserFilter(String search, Status status, Boolean verified, Lo
                 // email_verified NULL (legacy rows) counts as not verified.
                 p.add(verified ? cb.isTrue(root.<Boolean>get("emailVerified"))
                         : cb.or(cb.isNull(root.get("emailVerified")), cb.isFalse(root.<Boolean>get("emailVerified"))));
+            }
+            if (signedIn != null) {
+                // users.last_login is set by finmates-main on every sign-in; NULL = never signed in.
+                p.add(signedIn ? cb.isNotNull(root.get("lastLogin")) : cb.isNull(root.get("lastLogin")));
             }
             if (createdFrom != null) {
                 p.add(cb.greaterThanOrEqualTo(root.<OffsetDateTime>get("createdAt"), createdFrom.atStartOfDay().atOffset(ZoneOffset.UTC)));
