@@ -57,7 +57,7 @@ public class ServicesRegistryConfig {
                 new ServiceDescriptor("automation",        "fm-automation",        "automation",  "http://automation/actuator/health",        HealthType.ACTUATOR,   "automation"),
                 new ServiceDescriptor("fm-mcp",            "fm-mcp",               null,          "http://fm-mcp/.well-known/oauth-protected-resource", HealthType.HTTP_OK, "fm-mcp"),
                 new ServiceDescriptor("admin-panel",       "fm-admin (self)",      null,          "http://admin-panel/actuator/health",       HealthType.ACTUATOR,   "admin-panel"),
-                new ServiceDescriptor("keycloak",          "keycloak",             null,          "http://keycloak/q/health",                 HealthType.KEYCLOAK_Q, "keycloak"),
+                new ServiceDescriptor("keycloak",          "keycloak",             null,          "http://keycloak-management:9000/health/ready", HealthType.KEYCLOAK_Q, "keycloak"),
                 new ServiceDescriptor("redis",             "redis",                null,          null,                                       HealthType.REDIS_PING, "redis")
         );
     }
