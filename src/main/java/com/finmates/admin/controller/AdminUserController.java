@@ -141,8 +141,13 @@ public class AdminUserController {
 
     /** Give back the username the user changed away from (held for 60 days); their mailbox address follows. */
     @PostMapping("/{id}/username/restore")
-    public Map<String, Object> restoreUsername(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
-        return moderationService.restoreUsername(id, jwt);
+    public ResponseEntity<Map<String, Object>> restoreUsername(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        try {
+            return ResponseEntity.ok(moderationService.restoreUsername(id, jwt));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            // Spring's error page drops the reason; the admin page shows finmates-main's sentence.
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", e.getReason() == null ? "Couldn't restore the username" : e.getReason()));
+        }
     }
 
     @GetMapping("/{id}/ban-history")
