@@ -229,6 +229,11 @@ GET    /api/admin/users/{id}/ban-status   current ban status { banned, banType, 
 PUT    /api/admin/users/{id}/email-verified  { "verified": bool } → finmates-main PUT /api/internal/users/{id}/email-verified
                                        (Keycloak + users.email_verified; true also creates the fm-social profile).
                                        Audit USER_EMAIL_VERIFIED / USER_EMAIL_UNVERIFIED, best-effort.
+POST   /api/admin/users/{id}/username/restore  give back the username the user changed away from, while finmates-main
+                                       still holds it (60 days) → finmates-main POST /api/internal/users/{id}/username/restore.
+                                       Their @finmates.com mailbox moves back too (finmates-main's username outbox).
+                                       finmates-main's 404/409 come back with the same status and its message
+                                       (ResponseStatusException reason). Audit USERNAME_RESTORED, best-effort.
 ```
 
 ### Moderation — Reports (Prompt 6b — proxies to fm-social /api/internal/reports/*)

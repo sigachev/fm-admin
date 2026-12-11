@@ -111,6 +111,32 @@ public class FmMainClient {
         return response.getBody();
     }
 
+    // ── Username restore (support) ────────────────────────────────────────────
+
+    /**
+     * Gives the user back the username they changed away from, while finmates-main still holds it (60 days).
+     * finmates-main's 404/409 come back as the same status with its message, so the admin page can show why.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> restoreUsername(Long userId, Long adminUserId) {
+        String url = mainUrl + "/api/internal/users/" + userId + "/username/restore";
+        HttpHeaders headers = headersWithSecret();
+        if (adminUserId != null) headers.set("X-Admin-User-Id", String.valueOf(adminUserId));
+        try {
+            ResponseEntity<Map> response = restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(headers), Map.class);
+            return response.getBody();
+        } catch (org.springframework.web.client.HttpClientErrorException e) {
+            String reason = e.getStatusCode().value() == 404 ? "User not found" : "There is no username to give back";
+            try {
+                Object error = e.getResponseBodyAs(Map.class).get("error");
+                if (error != null) reason = error.toString();
+            } catch (RuntimeException ignored) {
+                // body wasn't JSON
+            }
+            throw new org.springframework.web.server.ResponseStatusException(e.getStatusCode(), reason);
+        }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private HttpEntity<Void> entityWithSecret() {

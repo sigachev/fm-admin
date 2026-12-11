@@ -231,6 +231,19 @@ public class AdminModerationService {
         return result;
     }
 
+    /** Not @Transactional, like setEmailVerified: the rename already happened in main, the audit row is best-effort. */
+    public Map<String, Object> restoreUsername(Long userId, Jwt actorJwt) {
+        Map<String, Object> result = mainClient.restoreUsername(userId, resolveActorDbId(actorJwt));
+        try {
+            Object name = result == null ? null : result.get("username");
+            auditLogService.record(AuditAction.USERNAME_RESTORED, AuditTargetType.USER, userId,
+                    name == null ? "User #" + userId : "@" + name, null, actorJwt);
+        } catch (Exception e) {
+            log.warn("Could not write audit row for username restore on user {}: {}", userId, e.getMessage());
+        }
+        return result;
+    }
+
     public List<UserBanResponse> getBanHistory(Long userId) {
         return mainClient.getBanHistory(userId);
     }

@@ -139,6 +139,12 @@ public class AdminUserController {
         return moderationService.setEmailVerified(id, request.verified(), jwt);
     }
 
+    /** Give back the username the user changed away from (held for 60 days); their mailbox address follows. */
+    @PostMapping("/{id}/username/restore")
+    public Map<String, Object> restoreUsername(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return moderationService.restoreUsername(id, jwt);
+    }
+
     @GetMapping("/{id}/ban-history")
     public List<UserBanResponse> banHistory(@PathVariable Long id) {
         return moderationService.getBanHistory(id);
