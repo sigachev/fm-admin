@@ -30,11 +30,11 @@ public final class FileShareControllers {
     }
 
     public record ShareRow(long id, String token, String title, Instant expiresAt, boolean disabled, String createdBy,
-                           Instant createdAt, int fileCount, long totalBytes, long downloads) {
+                           Instant createdAt, boolean passwordProtected, int fileCount, long totalBytes, long downloads) {
         static ShareRow of(ShareSummary s) {
             Share x = s.share();
             return new ShareRow(x.id(), x.token(), x.title(), x.expiresAt(), x.disabled(), x.createdBy(), x.createdAt(),
-                    s.fileCount(), s.totalBytes(), s.downloads());
+                    x.passwordHash() != null, s.fileCount(), s.totalBytes(), s.downloads());
         }
     }
 
@@ -47,10 +47,16 @@ public final class FileShareControllers {
     }
 
     public record ShareDetail(long id, String token, String title, Instant expiresAt, boolean disabled, String createdBy,
-                              Instant createdAt, List<FileRow> files) {
+                              Instant createdAt, boolean passwordProtected, List<FileRow> files) {
     }
 
-    public record ShareRequest(String title, Instant expiresAt, Boolean disabled) {
+    public record ShareRequest(String title, Instant expiresAt, Boolean disabled, String password) {
+    }
+
+    public record PasswordRequest(String password) {
+    }
+
+    public record UnlockResponse(String key) {
     }
 
     public record TitleRequest(String title) {
@@ -83,7 +89,7 @@ public final class FileShareControllers {
         @PostMapping
         public ShareDetail create(@RequestBody ShareRequest req, @AuthenticationPrincipal Jwt jwt) {
             String by = jwt == null ? null : jwt.getClaimAsString("preferred_username");
-            return detail(service.create(req.title(), req.expiresAt(), by).id());
+            return detail(service.create(req.title(), req.expiresAt(), by, req.password()).id());
         }
 
         @GetMapping("/{id}")
@@ -95,6 +101,13 @@ public final class FileShareControllers {
         @PutMapping("/{id}")
         public ShareDetail update(@PathVariable long id, @RequestBody ShareRequest req) {
             service.update(id, req.title(), req.expiresAt(), Boolean.TRUE.equals(req.disabled()));
+            return detail(id);
+        }
+
+        /** Sets a new password (stored as a BCrypt hash) or removes it with an empty one. */
+        @PutMapping("/{id}/password")
+        public ShareDetail password(@PathVariable long id, @RequestBody PasswordRequest req) {
+            service.setPassword(id, req.password());
             return detail(id);
         }
 
@@ -133,7 +146,7 @@ public final class FileShareControllers {
         private ShareDetail detail(long id) {
             Share s = service.require(id);
             return new ShareDetail(s.id(), s.token(), s.title(), s.expiresAt(), s.disabled(), s.createdBy(), s.createdAt(),
-                    service.files(id).stream().map(FileRow::of).toList());
+                    s.passwordHash() != null, service.files(id).stream().map(FileRow::of).toList());
         }
     }
 
@@ -144,10 +157,12 @@ public final class FileShareControllers {
     public static class Public {
 
         private final FileShareService service;
+        private final FileShareAccess access;
 
         @GetMapping("/{token}")
-        public ResponseEntity<PublicShare> share(@PathVariable String token) {
+        public ResponseEntity<PublicShare> share(@PathVariable String token, @RequestParam(required = false) String key) {
             Share s = service.openShare(token);
+            if (!access.open(s, key)) throw new PasswordRequired();
             List<PublicFile> files = service.files(s.id()).stream()
                     .map(f -> new PublicFile(f.id(), f.title(), f.fileName(), f.sizeBytes())).toList();
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PublicShare(s.title(), s.expiresAt(), files));
@@ -156,8 +171,10 @@ public final class FileShareControllers {
         /** Spring answers Range requests for a Resource body (206), so browsers can resume large downloads. */
         @GetMapping("/{token}/files/{fileId}")
         public ResponseEntity<Resource> download(@PathVariable String token, @PathVariable long fileId,
+                                                 @RequestParam(required = false) String key,
                                                  @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) {
             Share s = service.openShare(token);
+            if (!access.open(s, key)) throw new PasswordRequired();
             SharedFile f = service.requireFile(s.id(), fileId);
             var path = service.pathOf(f);
             if (!Files.isRegularFile(path)) {
@@ -171,6 +188,26 @@ public final class FileShareControllers {
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .body(new FileSystemResource(path));
         }
+
+        /** Checks the share's password and returns an access key for ?key= (12 hours). */
+        @PostMapping("/{token}/unlock")
+        public UnlockResponse unlock(@PathVariable String token, @RequestBody PasswordRequest req, HttpServletRequest request) {
+            Share s = service.openShare(token);
+            return new UnlockResponse(access.unlock(s, req.password(), clientIp(request)));
+        }
+    }
+
+    /** ingress-nginx sets X-Real-IP; X-Forwarded-For's first hop otherwise; the socket last. */
+    static String clientIp(HttpServletRequest request) {
+        String real = request.getHeader("X-Real-IP");
+        if (real != null && !real.isBlank()) return real.trim();
+        String fwd = request.getHeader("X-Forwarded-For");
+        if (fwd != null && !fwd.isBlank()) return fwd.split(",")[0].trim();
+        return request.getRemoteAddr();
+    }
+
+    /** 401 with {"message", "passwordRequired": true}, so the page shows the password box. */
+    static final class PasswordRequired extends RuntimeException {
     }
 
     /**
@@ -195,6 +232,11 @@ public final class FileShareControllers {
     /** Errors from these controllers come back as {"message": "..."} (Spring's default body drops the reason). */
     @RestControllerAdvice(assignableTypes = {Admin.class, Public.class})
     public static class Errors {
+        @ExceptionHandler(PasswordRequired.class)
+        public ResponseEntity<Map<String, Object>> password() {
+            return ResponseEntity.status(401).body(Map.of("message", "This link needs a password.", "passwordRequired", true));
+        }
+
         @ExceptionHandler(ResponseStatusException.class)
         public ResponseEntity<Map<String, String>> status(ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())

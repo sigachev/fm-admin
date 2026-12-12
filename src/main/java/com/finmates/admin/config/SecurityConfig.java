@@ -148,6 +148,7 @@ public class SecurityConfig {
                 // Admin › Files public links: the random token in the URL is the permission.
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/public/file-shares/**").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.HEAD, "/public/file-shares/**").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/public/file-shares/*/unlock").permitAll()
                 .anyRequest().denyAll()
             )
             .oauth2ResourceServer(oauth2 -> oauth2
@@ -216,7 +217,7 @@ public class SecurityConfig {
         // The public file page on finmates.com reads the file list; downloads are plain links.
         CorsConfiguration publicFiles = new CorsConfiguration();
         publicFiles.setAllowedOrigins(config.getAllowedOrigins());
-        publicFiles.setAllowedMethods(List.of("GET", "OPTIONS"));
+        publicFiles.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
         publicFiles.setAllowedHeaders(List.of("*"));
         source.registerCorsConfiguration("/public/file-shares/**", publicFiles);
         return source;

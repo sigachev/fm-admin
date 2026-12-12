@@ -34,15 +34,17 @@ public class FileShareService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final FileShareStore store;
+    private final FileShareAccess access;
     private final Path root;
     private final long maxFileBytes;
     private final long minFreeBytes;
 
-    public FileShareService(FileShareStore store,
+    public FileShareService(FileShareStore store, FileShareAccess access,
                             @Value("${fm-admin.files.dir:./data/files}") String dir,
                             @Value("${fm-admin.files.max-file-bytes:21474836480}") long maxFileBytes,
                             @Value("${fm-admin.files.min-free-bytes:2147483648}") long minFreeBytes) throws IOException {
         this.store = store;
+        this.access = access;
         this.root = Path.of(dir).toAbsolutePath().normalize();
         this.maxFileBytes = maxFileBytes;
         this.minFreeBytes = minFreeBytes;
@@ -62,8 +64,14 @@ public class FileShareService {
         }
     }
 
-    public Share create(String title, Instant expiresAt, String createdBy) {
-        return store.createShare(newToken(), cleanTitle(title, null), expiresAt, createdBy);
+    public Share create(String title, Instant expiresAt, String createdBy, String password) {
+        return store.createShare(newToken(), cleanTitle(title, null), expiresAt, createdBy, access.hashOrNull(password));
+    }
+
+    /** Sets a new password, or removes it when blank. Old access keys stop working either way. */
+    public void setPassword(long id, String password) {
+        require(id);
+        store.setPassword(id, access.hashOrNull(password));
     }
 
     public Share require(long id) {

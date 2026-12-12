@@ -23,7 +23,7 @@ import java.util.Optional;
 public class FileShareStore {
 
     public record Share(long id, String token, String title, Instant expiresAt, boolean disabled,
-                        String createdBy, Instant createdAt) {
+                        String createdBy, Instant createdAt, String passwordHash) {
         public boolean openAt(Instant now) {
             return !disabled && (expiresAt == null || expiresAt.isAfter(now));
         }
@@ -61,6 +61,7 @@ public class FileShareStore {
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
             CREATE INDEX IF NOT EXISTS idx_admin_file_share_file_share ON admin_file_share_file (share_id);
+            ALTER TABLE admin_file_share ADD COLUMN IF NOT EXISTS password_hash VARCHAR(100);
             """;
 
     private final JdbcTemplate jdbc;
@@ -78,7 +79,8 @@ public class FileShareStore {
 
     private static final RowMapper<Share> SHARE = (rs, i) -> new Share(
             rs.getLong("id"), rs.getString("token"), rs.getString("title"), instant(rs.getTimestamp("expires_at")),
-            rs.getBoolean("disabled"), rs.getString("created_by"), instant(rs.getTimestamp("created_at")));
+            rs.getBoolean("disabled"), rs.getString("created_by"), instant(rs.getTimestamp("created_at")),
+            rs.getString("password_hash"));
 
     private static final RowMapper<SharedFile> FILE = (rs, i) -> new SharedFile(
             rs.getLong("id"), rs.getLong("share_id"), rs.getString("title"), rs.getString("file_name"),
@@ -111,16 +113,17 @@ public class FileShareStore {
         return jdbc.query("SELECT * FROM admin_file_share WHERE token = ?", SHARE, token).stream().findFirst();
     }
 
-    public Share createShare(String token, String title, Instant expiresAt, String createdBy) {
+    public Share createShare(String token, String title, Instant expiresAt, String createdBy, String passwordHash) {
         var keys = new GeneratedKeyHolder();
         jdbc.update(c -> {
             PreparedStatement ps = c.prepareStatement(
-                    "INSERT INTO admin_file_share (token, title, expires_at, created_by) VALUES (?, ?, ?, ?)",
+                    "INSERT INTO admin_file_share (token, title, expires_at, created_by, password_hash) VALUES (?, ?, ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, token);
             ps.setString(2, title);
             ps.setTimestamp(3, ts(expiresAt));
             ps.setString(4, createdBy);
+            ps.setString(5, passwordHash);
             return ps;
         }, keys);
         return share(((Number) keys.getKeys().get("id")).longValue()).orElseThrow();
@@ -129,6 +132,10 @@ public class FileShareStore {
     public void updateShare(long id, String title, Instant expiresAt, boolean disabled) {
         jdbc.update("UPDATE admin_file_share SET title = ?, expires_at = ?, disabled = ? WHERE id = ?",
                 title, ts(expiresAt), disabled, id);
+    }
+
+    public void setPassword(long id, String passwordHash) {
+        jdbc.update("UPDATE admin_file_share SET password_hash = ? WHERE id = ?", passwordHash, id);
     }
 
     public void deleteShare(long id) {

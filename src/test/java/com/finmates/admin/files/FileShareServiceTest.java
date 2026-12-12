@@ -26,11 +26,11 @@ class FileShareServiceTest {
     Path dir;
     FileShareStore store = mock(FileShareStore.class);
     FileShareService service;
-    Share share = new Share(7, "tok", "Docs", null, false, "admin", Instant.now());
+    Share share = new Share(7, "tok", "Docs", null, false, "admin", Instant.now(), null);
 
     @BeforeEach
     void setUp() throws Exception {
-        service = new FileShareService(store, dir.toString(), 1000, 0);
+        service = new FileShareService(store, new FileShareAccess("test-secret"), dir.toString(), 1000, 0);
         when(store.share(7)).thenReturn(Optional.of(share));
         when(store.addFile(anyLong(), anyString(), anyString(), anyString(), anyLong(), anyString()))
                 .thenAnswer(a -> new SharedFile(1, a.getArgument(0), a.getArgument(1), a.getArgument(2), a.getArgument(3),
@@ -71,8 +71,8 @@ class FileShareServiceTest {
     @Test
     void closedLinksAreGoneAndUnknownOnesNotFound() {
         when(store.shareByToken("old")).thenReturn(Optional.of(
-                new Share(8, "old", "Old", Instant.now().minusSeconds(60), false, null, Instant.now())));
-        when(store.shareByToken("off")).thenReturn(Optional.of(new Share(9, "off", "Off", null, true, null, Instant.now())));
+                new Share(8, "old", "Old", Instant.now().minusSeconds(60), false, null, Instant.now(), null)));
+        when(store.shareByToken("off")).thenReturn(Optional.of(new Share(9, "off", "Off", null, true, null, Instant.now(), null)));
         when(store.shareByToken("tok")).thenReturn(Optional.of(share));
         assertThat(service.openShare("tok").id()).isEqualTo(7);
         assertThatThrownBy(() -> service.openShare("old"))

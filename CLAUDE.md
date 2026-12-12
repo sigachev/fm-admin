@@ -543,7 +543,13 @@ finmates-front), which lists the files by title with a Download button each.
   → `{title, expiresAt, files:[{id,title,fileName,sizeBytes}]}`; 404 unknown, 410 expired or turned off.
   `GET /public/file-shares/{token}/files/{fileId}` streams the file as an attachment (RFC 6266 name header built by
   hand, Range requests answered with 206 so downloads resume). Downloads count once per full or from-zero request.
-- Token = 16 random bytes, base64url (22 chars). Anyone with the link can download until it expires or is turned off.
+- Token = 16 random bytes, base64url (22 chars). Anyone with the link can download until it expires or is turned off,
+  unless the share has a **password** (`FileShareAccess`): stored only as a BCrypt hash in
+  `admin_file_share.password_hash` (4–72 chars; `POST` create takes `password`, `PUT /{id}/password {password|null}`
+  sets/removes it; rows return `passwordProtected`, never the hash). Visitors `POST /public/file-shares/{token}/unlock
+  {password}` → `{key}` (expiry + HMAC of token, expiry and current hash, keyed from the internal secret; 12 h). The list
+  and downloads then need `?key=` (else 401 `{passwordRequired: true}`). Changing/removing the password kills old keys.
+  Wrong guesses: 10 per share and client IP (X-Real-IP) per 15 min, then 429 (in memory). Tests: `FileShareAccessTest`.
 - **Ingress** (`ingress.yaml`, admin-panel.finmates.com): `proxy-body-size 0`, request/response buffering off,
   1 h timeouts, so multi-GB uploads and downloads stream. Jenkins doesn't apply `ingress.yaml`; apply it by hand
   after changing it.
