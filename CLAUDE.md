@@ -554,3 +554,10 @@ finmates-front), which lists the files by title with a Download button each.
   1 h timeouts, so multi-GB uploads and downloads stream. Jenkins doesn't apply `ingress.yaml`; apply it by hand
   after changing it.
 - Tests: `FileShareServiceTest` (upload, limits, cut-off upload, expiry, names, header).
+- **Watch online and resuming (2026-12-11):** `GET /public/file-shares/{token}/files/{fileId}/stream?key=` serves the
+  same file inline with its video type for the player, only for video extensions (`videoType()`: mkv, mp4, m4v,
+  webm, mov, ogv; anything else 404, so an uploaded HTML file is never served inline), never counted as a download.
+  Download and stream send a strong ETag (`"<storageName>-<size>"`, files never change), Last-Modified and
+  Accept-Ranges, so browsers and the page's own downloader resume with `Range: bytes=N-` (206); CORS on
+  `/public/file-shares/**` exposes Content-Range/Content-Length/Content-Disposition/ETag. No conversion: whether a
+  video plays depends on its codecs (see finmates-front CLAUDE.md). Test: `FileShareVideoTypeTest`.

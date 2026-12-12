@@ -62,7 +62,8 @@ public final class FileShareControllers {
     public record TitleRequest(String title) {
     }
 
-    public record PublicFile(long id, String title, String fileName, long sizeBytes) {
+    /** {@code video}: the page offers Watch online (by file extension; whether it plays depends on the codecs). */
+    public record PublicFile(long id, String title, String fileName, long sizeBytes, boolean video) {
     }
 
     public record PublicShare(String title, Instant expiresAt, List<PublicFile> files) {
@@ -164,29 +165,57 @@ public final class FileShareControllers {
             Share s = service.openShare(token);
             if (!access.open(s, key)) throw new PasswordRequired();
             List<PublicFile> files = service.files(s.id()).stream()
-                    .map(f -> new PublicFile(f.id(), f.title(), f.fileName(), f.sizeBytes())).toList();
+                    .map(f -> new PublicFile(f.id(), f.title(), f.fileName(), f.sizeBytes(), videoType(f.fileName()) != null))
+                    .toList();
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PublicShare(s.title(), s.expiresAt(), files));
         }
 
-        /** Spring answers Range requests for a Resource body (206), so browsers can resume large downloads. */
+        /**
+         * Spring answers Range requests for a Resource body (206). The strong ETag and Last-Modified let browsers
+         * resume an interrupted download (stored files never change). Counted once per full or from-zero request.
+         */
         @GetMapping("/{token}/files/{fileId}")
         public ResponseEntity<Resource> download(@PathVariable String token, @PathVariable long fileId,
                                                  @RequestParam(required = false) String key,
                                                  @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) {
+            SharedFile f = openFile(token, fileId, key);
+            if (range == null || range.replace(" ", "").startsWith("bytes=0-")) service.countDownload(f.id());
+            return fileResponse(f, attachment(f.fileName()), MediaType.APPLICATION_OCTET_STREAM);
+        }
+
+        /** The same bytes shown inline for the video player. Video types only, never counted as a download. */
+        @GetMapping("/{token}/files/{fileId}/stream")
+        public ResponseEntity<Resource> stream(@PathVariable String token, @PathVariable long fileId,
+                                               @RequestParam(required = false) String key) {
+            SharedFile f = openFile(token, fileId, key);
+            MediaType type = videoType(f.fileName());
+            if (type == null) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "This file can't be watched online.");
+            }
+            return fileResponse(f, "inline; " + attachment(f.fileName()).substring("attachment; ".length()), type);
+        }
+
+        private SharedFile openFile(String token, long fileId, String key) {
             Share s = service.openShare(token);
             if (!access.open(s, key)) throw new PasswordRequired();
             SharedFile f = service.requireFile(s.id(), fileId);
-            var path = service.pathOf(f);
-            if (!Files.isRegularFile(path)) {
+            if (!Files.isRegularFile(service.pathOf(f))) {
                 throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "This file is no longer available.");
             }
-            if (range == null || range.replace(" ", "").startsWith("bytes=0-")) service.countDownload(f.id());
+            return f;
+        }
+
+        private ResponseEntity<Resource> fileResponse(SharedFile f, String disposition, MediaType type) {
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, attachment(f.fileName()))
+                    .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
+                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                    .header("X-Content-Type-Options", "nosniff")
                     .header("X-Robots-Tag", "noindex, nofollow")
-                    .cacheControl(CacheControl.noStore())
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                    .body(new FileSystemResource(path));
+                    .eTag("\"" + f.storageName() + "-" + f.sizeBytes() + "\"")
+                    .lastModified(f.createdAt())
+                    .cacheControl(CacheControl.noCache().cachePrivate())
+                    .contentType(type)
+                    .body(new FileSystemResource(service.pathOf(f)));
         }
 
         /** Checks the share's password and returns an access key for ?key= (12 hours). */
@@ -195,6 +224,20 @@ public final class FileShareControllers {
             Share s = service.openShare(token);
             return new UnlockResponse(access.unlock(s, req.password(), clientIp(request)));
         }
+    }
+
+    /** Content type for the player, or null when the file isn't a video browsers might play. */
+    static MediaType videoType(String fileName) {
+        String n = fileName == null ? "" : fileName.toLowerCase(java.util.Locale.ROOT);
+        int dot = n.lastIndexOf('.');
+        return switch (dot < 0 ? "" : n.substring(dot + 1)) {
+            case "mp4", "m4v" -> MediaType.parseMediaType("video/mp4");
+            case "webm" -> MediaType.parseMediaType("video/webm");
+            case "mkv" -> MediaType.parseMediaType("video/x-matroska");
+            case "mov" -> MediaType.parseMediaType("video/quicktime");
+            case "ogv" -> MediaType.parseMediaType("video/ogg");
+            default -> null;
+        };
     }
 
     /** ingress-nginx sets X-Real-IP; X-Forwarded-For's first hop otherwise; the socket last. */

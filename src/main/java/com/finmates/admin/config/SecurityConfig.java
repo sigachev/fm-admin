@@ -214,11 +214,12 @@ public class SecurityConfig {
         config.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", config);
-        // The public file page on finmates.com reads the file list; downloads are plain links.
+        // The public file page on finmates.com reads the file list and fetches files by byte range (resuming downloads).
         CorsConfiguration publicFiles = new CorsConfiguration();
         publicFiles.setAllowedOrigins(config.getAllowedOrigins());
         publicFiles.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
         publicFiles.setAllowedHeaders(List.of("*"));
+        publicFiles.setExposedHeaders(List.of("Content-Range", "Content-Length", "Content-Disposition", "ETag"));
         source.registerCorsConfiguration("/public/file-shares/**", publicFiles);
         return source;
     }
