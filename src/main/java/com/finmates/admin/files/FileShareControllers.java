@@ -258,7 +258,6 @@ public final class FileShareControllers {
                     .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                     .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                     .header("X-Content-Type-Options", "nosniff")
-                    .header("X-Robots-Tag", "noindex, nofollow")
                     .eTag(etag)
                     .lastModified(modified)
                     .cacheControl(CacheControl.noCache().cachePrivate())

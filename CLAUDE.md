@@ -578,3 +578,11 @@ finmates-front), which lists the files by title with a Download button each.
   uploading` / `Video prep resumed for file N`. Uploads copy with a 1 MB buffer (`FileShareService.copy`). Measured
   2026-12-11: during an upload the pod used ~93m CPU, so the upload speed you see is the uploader's internet upload
   speed, not the server.
+
+## Share links stay out of search engines (2026-12-11)
+
+`files/FileShareNoIndexFilter` sends `X-Robots-Tag: noindex, nofollow` on every response under
+`/public/file-shares/` (file list, downloads, streams, password and error answers); it replaced the header that only
+the file responses had. The share page itself (`finmates.com/f/<token>`) is noindex in finmates-front (nginx
+header + meta tag). Don't block `/f/` in robots.txt: crawlers would then never see the noindex, and X/Slack
+would stop showing link previews. Test: `FileShareNoIndexFilterTest`.
