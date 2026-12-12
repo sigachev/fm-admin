@@ -137,6 +137,30 @@ public class FmMainClient {
         }
     }
 
+    // ── Mail account check (Admin › Mail) ─────────────────────────────────────
+
+    /**
+     * finmates-main's account check for @finmates.com mailboxes: GET check / GET fix (progress) / POST fix (start).
+     * Status and JSON body are passed through as they are (503 fm-mail down, 409 already running, 204 never run).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public ResponseEntity<Object> mailAccounts(HttpMethod method, String step) {
+        String url = mainUrl + "/api/internal/mail/accounts/" + step;
+        try {
+            ResponseEntity<Object> r = restTemplate.exchange(url, method, entityWithSecret(), Object.class);
+            return ResponseEntity.status(r.getStatusCode()).body(r.getBody());
+        } catch (org.springframework.web.client.HttpStatusCodeException e) {
+            Object body;
+            try {
+                body = e.getResponseBodyAs(Map.class);
+            } catch (RuntimeException ignored) {
+                body = null;
+            }
+            if (body == null) body = Map.of("message", "finmates-main answered " + e.getStatusCode().value());
+            return ResponseEntity.status(e.getStatusCode()).body(body);
+        }
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private HttpEntity<Void> entityWithSecret() {

@@ -586,3 +586,8 @@ finmates-front), which lists the files by title with a Download button each.
 the file responses had. The share page itself (`finmates.com/f/<token>`) is noindex in finmates-front (nginx
 header + meta tag). Don't block `/f/` in robots.txt: crawlers would then never see the noindex, and X/Slack
 would stop showing link previews. Test: `FileShareNoIndexFilterTest`.
+
+## Admin › Mail › Accounts check (2026-12-12)
+
+`AdminMailAccountsController` (`/api/admin/mail-accounts/check`, `GET|POST /fix`) passes through to finmates-main's
+mailbox check (`FmMainClient.mailAccounts`, status and body as they are). The work is in finmates-main.
