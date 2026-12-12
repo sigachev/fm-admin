@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
@@ -76,6 +77,12 @@ public class VideoPrep {
     private final Set<Long> queued = ConcurrentHashMap.newKeySet();
     private final Map<Long, Process> running = new ConcurrentHashMap<>();
     private final Map<Long, Integer> progress = new ConcurrentHashMap<>();
+    private final Set<Long> paused = ConcurrentHashMap.newKeySet();
+    private final ScheduledExecutorService pauser = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "video-prep-pauser");
+        t.setDaemon(true);
+        return t;
+    });
     private volatile boolean enabled;
 
     public VideoPrep(FileShareStore store, FileShareService files) {
@@ -99,6 +106,34 @@ public class VideoPrep {
             }
         }
         log.info("Video prep ready (ffmpeg found); {} video(s) queued", n);
+        pauser.scheduleWithFixedDelay(this::pauseDuringUploads, 2, 2, TimeUnit.SECONDS);
+    }
+
+    /** Suspends a running conversion while files are uploading (they share the pod's CPU) and resumes it after. */
+    void pauseDuringUploads() {
+        boolean busy = files.uploadsBusy();
+        running.forEach((id, p) -> {
+            if (!p.isAlive()) return;
+            if (busy && paused.add(id)) {
+                if (!signal(p, "STOP")) paused.remove(id);
+                else log.info("Video prep paused for file {} while uploading", id);
+            } else if (!busy && paused.contains(id) && signal(p, "CONT")) {
+                paused.remove(id);
+                log.info("Video prep resumed for file {}", id);
+            }
+        });
+    }
+
+    private static boolean signal(Process p, String sig) {
+        try {
+            Process k = new ProcessBuilder("kill", "-" + sig, Long.toString(p.pid())).redirectErrorStream(true).start();
+            return k.waitFor(5, TimeUnit.SECONDS) && k.exitValue() == 0;
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     public boolean enabled() {
@@ -126,11 +161,22 @@ public class VideoPrep {
 
     @PreDestroy
     void stop() {
+        pauser.shutdownNow();
         worker.shutdownNow();
         running.values().forEach(Process::destroyForcibly);
     }
 
     void run(long fileId) {
+        // Don't start a conversion while files are uploading: both would share the pod's CPU.
+        while (files.uploadsBusy()) {
+            if (!queued.contains(fileId)) return;
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
         if (!queued.remove(fileId)) return;
         SharedFile f = store.fileById(fileId).orElse(null);
         if (f == null) return;
@@ -177,6 +223,7 @@ public class VideoPrep {
         } finally {
             progress.remove(fileId);
             running.remove(fileId);
+            paused.remove(fileId);
         }
     }
 

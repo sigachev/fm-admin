@@ -571,3 +571,10 @@ finmates-front), which lists the files by title with a Download button each.
   Delete cancels a running conversion. `POST /api/admin/file-shares/{id}/files/{fileId}/prepare` retries. The image has
   `apk add ffmpeg`; without ffmpeg (dev) it logs a warning and skips. Needs free space for the copy (+2 GB). Tests:
   `VideoPrepTest`.
+- **Uploads come first (2026-12-11):** `FileShareService.uploadsBusy()` is true while an upload runs and for 20 s
+  after the last one ends (the admin page sends files one after another). `VideoPrep` doesn't start a conversion while
+  it's busy, and a `video-prep-pauser` thread suspends a running ffmpeg (`kill -STOP`, resumes with `-CONT`) during
+  uploads, so ffmpeg never takes the pod's 0.5 CPU away from an upload. Logs: `Video prep paused for file N while
+  uploading` / `Video prep resumed for file N`. Uploads copy with a 1 MB buffer (`FileShareService.copy`). Measured
+  2026-12-11: during an upload the pod used ~93m CPU, so the upload speed you see is the uploader's internet upload
+  speed, not the server.

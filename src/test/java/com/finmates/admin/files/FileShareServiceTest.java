@@ -115,4 +115,20 @@ class FileShareServiceTest {
         verify(store).deleteShare(7);
         assertThat(dir.resolve("7")).doesNotExist();
     }
+
+    @Test
+    void reportsUploadsAsBusyUntilShortlyAfterTheLastOneEnds() {
+        assertThat(service.uploadsBusy()).isFalse();
+        service.upload(7, "a", "a.mkv", null, 3, new ByteArrayInputStream("abc".getBytes()));
+        assertThat(service.uploadsBusy()).isTrue(); // the next file of a batch is usually a moment away
+    }
+
+    @Test
+    void copiesLargeBodiesExactly() throws Exception {
+        byte[] data = new byte[3 * 1024 * 1024 + 17];
+        new java.util.Random(1).nextBytes(data);
+        Path to = dir.resolve("copy.bin");
+        assertThat(FileShareService.copy(new ByteArrayInputStream(data), to)).isEqualTo(data.length);
+        assertThat(Files.readAllBytes(to)).isEqualTo(data);
+    }
 }

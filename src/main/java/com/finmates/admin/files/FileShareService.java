@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -20,6 +21,7 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
@@ -93,6 +95,18 @@ public class FileShareService {
         deleteTree(root.resolve(Long.toString(id)));
     }
 
+    /** Gap after the last upload before {@link #uploadsBusy()} turns false (the admin page sends files one after another). */
+    static final long UPLOAD_QUIET_MS = 20_000;
+    private static final int COPY_BUFFER = 1 << 20;
+
+    private final AtomicInteger activeUploads = new AtomicInteger();
+    private volatile long lastUploadEnded;
+
+    /** True while a file is being uploaded or one finished moments ago: video conversion waits so uploads get the CPU. */
+    public boolean uploadsBusy() {
+        return activeUploads.get() > 0 || System.currentTimeMillis() - lastUploadEnded < UPLOAD_QUIET_MS;
+    }
+
     /** Streams the request body to disk; no multipart, so a multi-GB upload never sits in memory or a temp copy. */
     public SharedFile upload(long shareId, String title, String fileName, String contentType, long contentLength,
                              InputStream body) {
@@ -110,10 +124,11 @@ public class FileShareService {
         Path dir = root.resolve(Long.toString(shareId));
         Path part = dir.resolve(storageName + ".part");
         long written;
+        activeUploads.incrementAndGet();
         try {
             Files.createDirectories(dir);
             try (InputStream in = new LimitedInputStream(body, maxFileBytes)) {
-                written = Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
+                written = copy(in, part);
             }
             if (contentLength >= 0 && written != contentLength) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The upload was cut off; try again");
@@ -133,6 +148,9 @@ public class FileShareService {
             }
             log.warn("Upload to share {} failed: {}", shareId, e.toString());
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The upload didn't finish; try again");
+        } finally {
+            lastUploadEnded = System.currentTimeMillis();
+            activeUploads.decrementAndGet();
         }
         String type = contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType.trim();
         if (type.length() > 150) type = "application/octet-stream";
@@ -238,6 +256,19 @@ public class FileShareService {
     }
 
     static final class TooLargeException extends IOException {
+    }
+
+    /** Copies with a 1 MB buffer (Files.copy uses 16 KB): fewer reads/writes per GB on a small CPU allowance. */
+    static long copy(InputStream in, Path to) throws IOException {
+        byte[] buf = new byte[COPY_BUFFER];
+        long n = 0;
+        try (OutputStream out = Files.newOutputStream(to)) {
+            for (int r; (r = in.read(buf)) != -1; ) {
+                out.write(buf, 0, r);
+                n += r;
+            }
+        }
+        return n;
     }
 
     /** Fails the copy once more than {@code max} bytes arrive, even when the client sent no Content-Length. */
