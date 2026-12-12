@@ -152,10 +152,12 @@ public class FileShareService {
     public void deleteFile(long shareId, long fileId) {
         SharedFile f = requireFile(shareId, fileId);
         store.deleteFile(shareId, fileId);
-        try {
-            Files.deleteIfExists(pathOf(f));
-        } catch (IOException e) {
-            log.warn("Could not delete {}: {}", pathOf(f), e.toString());
+        for (Path p : List.of(pathOf(f), videoPathOf(f), videoPathOf(f).resolveSibling(f.storageName() + ".mp4.part"))) {
+            try {
+                Files.deleteIfExists(p);
+            } catch (IOException e) {
+                log.warn("Could not delete {}: {}", p, e.toString());
+            }
         }
     }
 
@@ -175,6 +177,15 @@ public class FileShareService {
 
     public Path pathOf(SharedFile f) {
         return root.resolve(Long.toString(f.shareId())).resolve(f.storageName());
+    }
+
+    /** The browser-ready MP4 copy made by {@link VideoPrep}, next to the original. */
+    public Path videoPathOf(SharedFile f) {
+        return root.resolve(Long.toString(f.shareId())).resolve(f.storageName() + ".mp4");
+    }
+
+    long minFreeBytes() {
+        return minFreeBytes;
     }
 
     public void countDownload(long fileId) {

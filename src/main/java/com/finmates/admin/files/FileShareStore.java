@@ -32,9 +32,19 @@ public class FileShareStore {
     public record ShareSummary(Share share, int fileCount, long totalBytes, long downloads) {
     }
 
+    /**
+     * videoStatus (videos only, else null): PENDING / RUNNING while the MP4 copy is being made, READY (an MP4 copy,
+     * or the original when it already plays everywhere), UNSUPPORTED (can't be made without re-encoding), FAILED.
+     */
     public record SharedFile(long id, long shareId, String title, String fileName, String contentType,
                              long sizeBytes, String storageName, int position, long downloads,
-                             Instant lastDownloadAt, Instant createdAt) {
+                             Instant lastDownloadAt, Instant createdAt,
+                             String videoStatus, String videoNote, Long videoBytes) {
+        public SharedFile(long id, long shareId, String title, String fileName, String contentType, long sizeBytes,
+                          String storageName, int position, long downloads, Instant lastDownloadAt, Instant createdAt) {
+            this(id, shareId, title, fileName, contentType, sizeBytes, storageName, position, downloads,
+                    lastDownloadAt, createdAt, null, null, null);
+        }
     }
 
     private static final String SCHEMA = """
@@ -62,6 +72,9 @@ public class FileShareStore {
             );
             CREATE INDEX IF NOT EXISTS idx_admin_file_share_file_share ON admin_file_share_file (share_id);
             ALTER TABLE admin_file_share ADD COLUMN IF NOT EXISTS password_hash VARCHAR(100);
+            ALTER TABLE admin_file_share_file ADD COLUMN IF NOT EXISTS video_status VARCHAR(20);
+            ALTER TABLE admin_file_share_file ADD COLUMN IF NOT EXISTS video_note VARCHAR(300);
+            ALTER TABLE admin_file_share_file ADD COLUMN IF NOT EXISTS video_bytes BIGINT;
             """;
 
     private final JdbcTemplate jdbc;
@@ -85,7 +98,8 @@ public class FileShareStore {
     private static final RowMapper<SharedFile> FILE = (rs, i) -> new SharedFile(
             rs.getLong("id"), rs.getLong("share_id"), rs.getString("title"), rs.getString("file_name"),
             rs.getString("content_type"), rs.getLong("size_bytes"), rs.getString("storage_name"), rs.getInt("position"),
-            rs.getLong("downloads"), instant(rs.getTimestamp("last_download_at")), instant(rs.getTimestamp("created_at")));
+            rs.getLong("downloads"), instant(rs.getTimestamp("last_download_at")), instant(rs.getTimestamp("created_at")),
+            rs.getString("video_status"), rs.getString("video_note"), (Long) rs.getObject("video_bytes", Long.class));
 
     private static Instant instant(Timestamp t) {
         return t == null ? null : t.toInstant();
@@ -193,6 +207,23 @@ public class FileShareStore {
 
     public void deleteFile(long shareId, long fileId) {
         jdbc.update("DELETE FROM admin_file_share_file WHERE share_id = ? AND id = ?", shareId, fileId);
+    }
+
+    public Optional<SharedFile> fileById(long fileId) {
+        return jdbc.query("SELECT * FROM admin_file_share_file WHERE id = ?", FILE, fileId).stream().findFirst();
+    }
+
+    public void setVideo(long fileId, String status, String note, Long bytes) {
+        jdbc.update("UPDATE admin_file_share_file SET video_status = ?, video_note = ?, video_bytes = ? WHERE id = ?",
+                status, note == null ? null : note.substring(0, Math.min(300, note.length())), bytes, fileId);
+    }
+
+    /** Files that may still need an MP4 copy: never looked at, or cut off by a restart. */
+    public List<SharedFile> filesAwaitingVideo() {
+        return jdbc.query("""
+                SELECT * FROM admin_file_share_file
+                WHERE video_status IS NULL OR video_status IN ('PENDING', 'RUNNING') ORDER BY id
+                """, FILE);
     }
 
     public void countDownload(long fileId) {

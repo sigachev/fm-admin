@@ -561,3 +561,13 @@ finmates-front), which lists the files by title with a Download button each.
   Accept-Ranges, so browsers and the page's own downloader resume with `Range: bytes=N-` (206); CORS on
   `/public/file-shares/**` exposes Content-Range/Content-Length/Content-Disposition/ETag. No conversion: whether a
   video plays depends on its codecs (see finmates-front CLAUDE.md). Test: `FileShareVideoTypeTest`.
+- **Browser-ready MP4 copy (2026-12-11, `VideoPrep`):** after a video upload (and at startup for videos never prepared or
+  cut off by a restart), one worker thread runs `ffprobe`, then `nice ffmpeg` to write `{shareId}/{uuid}.mp4` (`.part`
+  while running): picture copied as is (H.264, HEVC tagged `hvc1` for iPhone, VP9, AV1), sound copied if AAC else
+  AAC 192k stereo, faststart, cover art/subtitles dropped. MP4/M4V that already play (H.264/HEVC-hvc1 + AAC/MP3) and
+  WebM keep the original (READY, no copy); other picture formats (MPEG-4/XviD, VP8, ...) are UNSUPPORTED (no re-encoding
+  on a 500m CPU limit). Columns `video_status` (PENDING/RUNNING/READY/UNSUPPORTED/FAILED), `video_note`, `video_bytes`;
+  progress % in memory. `/stream` serves the MP4 when READY, else the original; downloads always give the original.
+  Delete cancels a running conversion. `POST /api/admin/file-shares/{id}/files/{fileId}/prepare` retries. The image has
+  `apk add ffmpeg`; without ffmpeg (dev) it logs a warning and skips. Needs free space for the copy (+2 GB). Tests:
+  `VideoPrepTest`.

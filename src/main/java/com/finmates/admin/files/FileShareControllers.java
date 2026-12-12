@@ -38,11 +38,13 @@ public final class FileShareControllers {
         }
     }
 
+    /** videoStatus: null (not a video / not prepared), PENDING, RUNNING, READY, UNSUPPORTED or FAILED; see {@link VideoPrep}. */
     public record FileRow(long id, String title, String fileName, String contentType, long sizeBytes, long downloads,
-                          Instant lastDownloadAt, Instant createdAt) {
-        static FileRow of(SharedFile f) {
+                          Instant lastDownloadAt, Instant createdAt, String videoStatus, String videoNote,
+                          Integer videoProgress, Long videoBytes) {
+        static FileRow of(SharedFile f, VideoPrep prep) {
             return new FileRow(f.id(), f.title(), f.fileName(), f.contentType(), f.sizeBytes(), f.downloads(),
-                    f.lastDownloadAt(), f.createdAt());
+                    f.lastDownloadAt(), f.createdAt(), f.videoStatus(), f.videoNote(), prep.progress(f.id()), f.videoBytes());
         }
     }
 
@@ -62,8 +64,19 @@ public final class FileShareControllers {
     public record TitleRequest(String title) {
     }
 
-    /** {@code video}: the page offers Watch online (by file extension; whether it plays depends on the codecs). */
-    public record PublicFile(long id, String title, String fileName, long sizeBytes, boolean video) {
+    /**
+     * {@code video}: the page offers Watch online. {@code videoStatus}: PREPARING while the browser-ready copy is being
+     * made, READY, UNSUPPORTED, FAILED, or null when there is none (the original is streamed as it is).
+     */
+    public record PublicFile(long id, String title, String fileName, long sizeBytes, boolean video, String videoStatus,
+                             Integer videoProgress) {
+        static PublicFile of(SharedFile f, VideoPrep prep) {
+            String s = f.videoStatus();
+            String status = s == null ? null
+                    : VideoPrep.PENDING.equals(s) || VideoPrep.RUNNING.equals(s) ? "PREPARING" : s;
+            return new PublicFile(f.id(), f.title(), f.fileName(), f.sizeBytes(), videoType(f.fileName()) != null,
+                    status, prep.progress(f.id()));
+        }
     }
 
     public record PublicShare(String title, Instant expiresAt, List<PublicFile> files) {
@@ -76,6 +89,7 @@ public final class FileShareControllers {
 
         private final FileShareService service;
         private final FileShareStore store;
+        private final VideoPrep videoPrep;
 
         @GetMapping
         public List<ShareRow> list() {
@@ -114,6 +128,7 @@ public final class FileShareControllers {
 
         @DeleteMapping("/{id}")
         public ResponseEntity<Void> delete(@PathVariable long id) {
+            service.files(id).forEach(f -> videoPrep.cancel(f.id()));
             service.delete(id);
             return ResponseEntity.noContent().build();
         }
@@ -122,14 +137,16 @@ public final class FileShareControllers {
         @PutMapping("/{id}/files")
         public FileRow upload(@PathVariable long id, @RequestParam String fileName,
                               @RequestParam(required = false) String title, HttpServletRequest request) throws IOException {
-            return FileRow.of(service.upload(id, title, fileName, request.getContentType(),
-                    request.getContentLengthLong(), request.getInputStream()));
+            SharedFile f = service.upload(id, title, fileName, request.getContentType(),
+                    request.getContentLengthLong(), request.getInputStream());
+            videoPrep.enqueue(f);
+            return FileRow.of(service.requireFile(id, f.id()), videoPrep);
         }
 
         @PatchMapping("/{id}/files/{fileId}")
         public FileRow rename(@PathVariable long id, @PathVariable long fileId, @RequestBody TitleRequest req) {
             service.renameFile(id, fileId, req.title());
-            return FileRow.of(service.requireFile(id, fileId));
+            return FileRow.of(service.requireFile(id, fileId), videoPrep);
         }
 
         @PostMapping("/{id}/files/{fileId}/move")
@@ -138,8 +155,25 @@ public final class FileShareControllers {
             return ResponseEntity.noContent().build();
         }
 
+        /** Makes the browser-ready MP4 copy again (after FAILED, or to redo it). */
+        @PostMapping("/{id}/files/{fileId}/prepare")
+        public FileRow prepare(@PathVariable long id, @PathVariable long fileId) {
+            SharedFile f = service.requireFile(id, fileId);
+            if (videoType(f.fileName()) == null) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "This file isn't a video.");
+            }
+            if (!videoPrep.enabled()) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                        "Video conversion isn't available on this server (ffmpeg missing).");
+            }
+            videoPrep.cancel(fileId);
+            videoPrep.enqueue(f);
+            return FileRow.of(service.requireFile(id, fileId), videoPrep);
+        }
+
         @DeleteMapping("/{id}/files/{fileId}")
         public ResponseEntity<Void> deleteFile(@PathVariable long id, @PathVariable long fileId) {
+            videoPrep.cancel(fileId);
             service.deleteFile(id, fileId);
             return ResponseEntity.noContent().build();
         }
@@ -147,7 +181,7 @@ public final class FileShareControllers {
         private ShareDetail detail(long id) {
             Share s = service.require(id);
             return new ShareDetail(s.id(), s.token(), s.title(), s.expiresAt(), s.disabled(), s.createdBy(), s.createdAt(),
-                    s.passwordHash() != null, service.files(id).stream().map(FileRow::of).toList());
+                    s.passwordHash() != null, service.files(id).stream().map(f -> FileRow.of(f, videoPrep)).toList());
         }
     }
 
@@ -159,14 +193,13 @@ public final class FileShareControllers {
 
         private final FileShareService service;
         private final FileShareAccess access;
+        private final VideoPrep videoPrep;
 
         @GetMapping("/{token}")
         public ResponseEntity<PublicShare> share(@PathVariable String token, @RequestParam(required = false) String key) {
             Share s = service.openShare(token);
             if (!access.open(s, key)) throw new PasswordRequired();
-            List<PublicFile> files = service.files(s.id()).stream()
-                    .map(f -> new PublicFile(f.id(), f.title(), f.fileName(), f.sizeBytes(), videoType(f.fileName()) != null))
-                    .toList();
+            List<PublicFile> files = service.files(s.id()).stream().map(f -> PublicFile.of(f, videoPrep)).toList();
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PublicShare(s.title(), s.expiresAt(), files));
         }
 
@@ -183,7 +216,10 @@ public final class FileShareControllers {
             return fileResponse(f, attachment(f.fileName()), MediaType.APPLICATION_OCTET_STREAM);
         }
 
-        /** The same bytes shown inline for the video player. Video types only, never counted as a download. */
+        /**
+         * The video for the player, inline, never counted as a download: the browser-ready MP4 copy when there is one,
+         * else the original. Video types only.
+         */
         @GetMapping("/{token}/files/{fileId}/stream")
         public ResponseEntity<Resource> stream(@PathVariable String token, @PathVariable long fileId,
                                                @RequestParam(required = false) String key) {
@@ -191,6 +227,12 @@ public final class FileShareControllers {
             MediaType type = videoType(f.fileName());
             if (type == null) {
                 throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "This file can't be watched online.");
+            }
+            var mp4 = service.videoPathOf(f);
+            if (VideoPrep.READY.equals(f.videoStatus()) && Files.isRegularFile(mp4)) {
+                String name = baseName(f.fileName()) + ".mp4";
+                return fileResponse(mp4, "\"" + mp4.getFileName() + "-" + f.videoBytes() + "\"", f.createdAt(),
+                        "inline; " + attachment(name).substring("attachment; ".length()), MediaType.parseMediaType("video/mp4"));
             }
             return fileResponse(f, "inline; " + attachment(f.fileName()).substring("attachment; ".length()), type);
         }
@@ -206,16 +248,22 @@ public final class FileShareControllers {
         }
 
         private ResponseEntity<Resource> fileResponse(SharedFile f, String disposition, MediaType type) {
+            return fileResponse(service.pathOf(f), "\"" + f.storageName() + "-" + f.sizeBytes() + "\"", f.createdAt(),
+                    disposition, type);
+        }
+
+        private ResponseEntity<Resource> fileResponse(java.nio.file.Path path, String etag, Instant modified,
+                                                      String disposition, MediaType type) {
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                     .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                     .header("X-Content-Type-Options", "nosniff")
                     .header("X-Robots-Tag", "noindex, nofollow")
-                    .eTag("\"" + f.storageName() + "-" + f.sizeBytes() + "\"")
-                    .lastModified(f.createdAt())
+                    .eTag(etag)
+                    .lastModified(modified)
                     .cacheControl(CacheControl.noCache().cachePrivate())
                     .contentType(type)
-                    .body(new FileSystemResource(service.pathOf(f)));
+                    .body(new FileSystemResource(path));
         }
 
         /** Checks the share's password and returns an access key for ?key= (12 hours). */
@@ -224,6 +272,11 @@ public final class FileShareControllers {
             Share s = service.openShare(token);
             return new UnlockResponse(access.unlock(s, req.password(), clientIp(request)));
         }
+    }
+
+    static String baseName(String fileName) {
+        int dot = fileName == null ? -1 : fileName.lastIndexOf('.');
+        return dot > 0 ? fileName.substring(0, dot) : (fileName == null || fileName.isBlank() ? "video" : fileName);
     }
 
     /** Content type for the player, or null when the file isn't a video browsers might play. */
