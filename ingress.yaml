@@ -8,6 +8,13 @@ metadata:
     nginx.ingress.kubernetes.io/default-backend: admin-panel-ingress
     nginx.ingress.kubernetes.io/rewrite-target: /
     nginx.ingress.kubernetes.io/ssl-redirect: 'false'
+    # Admin › Files: multi-GB uploads stream straight to fm-admin (no size limit, no buffering in nginx),
+    # and downloads stream out without nginx spooling them to disk.
+    nginx.ingress.kubernetes.io/proxy-body-size: '0'
+    nginx.ingress.kubernetes.io/proxy-request-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
 spec:
   ingressClassName: nginx
   tls:

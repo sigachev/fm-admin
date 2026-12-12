@@ -39,6 +39,9 @@ spec:
                 secretKeyRef:
                   name: fm-internal-secret
                   key: internal-shared-secret
+            # Admin › Files: uploaded files live on ZFS (volume admin-files below).
+            - name: FM_ADMIN_FILES_DIR
+              value: /data/files
             - name: POSTGRES_USER
               valueFrom:
                 secretKeyRef:
@@ -64,6 +67,9 @@ spec:
               port: 80
             periodSeconds: 5
             failureThreshold: 60   # up to 5 minutes to boot on 0.5 CPU
+          volumeMounts:
+            - name: admin-files
+              mountPath: /data/files
           resources:
             limits:
               cpu: 500m
@@ -73,6 +79,11 @@ spec:
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
       dnsPolicy: ClusterFirst
+      volumes:
+        - name: admin-files
+          hostPath:
+            path: /mnt/zfs1/admin-files
+            type: DirectoryOrCreate
       nodeSelector:
         kubernetes.io/hostname: k8s-node-1
       securityContext: {}

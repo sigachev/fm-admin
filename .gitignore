@@ -52,3 +52,4 @@ graphify-out/
 # JVM crash logs and graphify caches (tidy-up 2026-11-18)
 replay_pid*.log
 src/**/graphify-out/
+data/

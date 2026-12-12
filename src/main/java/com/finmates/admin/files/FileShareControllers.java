@@ -1,0 +1,204 @@
+package com.finmates.admin.files;
+
+import com.finmates.admin.files.FileShareStore.Share;
+import com.finmates.admin.files.FileShareStore.ShareSummary;
+import com.finmates.admin.files.FileShareStore.SharedFile;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+/** Admin › Files: shares of files with one public link each. */
+public final class FileShareControllers {
+
+    private FileShareControllers() {
+    }
+
+    public record ShareRow(long id, String token, String title, Instant expiresAt, boolean disabled, String createdBy,
+                           Instant createdAt, int fileCount, long totalBytes, long downloads) {
+        static ShareRow of(ShareSummary s) {
+            Share x = s.share();
+            return new ShareRow(x.id(), x.token(), x.title(), x.expiresAt(), x.disabled(), x.createdBy(), x.createdAt(),
+                    s.fileCount(), s.totalBytes(), s.downloads());
+        }
+    }
+
+    public record FileRow(long id, String title, String fileName, String contentType, long sizeBytes, long downloads,
+                          Instant lastDownloadAt, Instant createdAt) {
+        static FileRow of(SharedFile f) {
+            return new FileRow(f.id(), f.title(), f.fileName(), f.contentType(), f.sizeBytes(), f.downloads(),
+                    f.lastDownloadAt(), f.createdAt());
+        }
+    }
+
+    public record ShareDetail(long id, String token, String title, Instant expiresAt, boolean disabled, String createdBy,
+                              Instant createdAt, List<FileRow> files) {
+    }
+
+    public record ShareRequest(String title, Instant expiresAt, Boolean disabled) {
+    }
+
+    public record TitleRequest(String title) {
+    }
+
+    public record PublicFile(long id, String title, String fileName, long sizeBytes) {
+    }
+
+    public record PublicShare(String title, Instant expiresAt, List<PublicFile> files) {
+    }
+
+    @RestController
+    @RequestMapping("/api/admin/file-shares")
+    @RequiredArgsConstructor
+    public static class Admin {
+
+        private final FileShareService service;
+        private final FileShareStore store;
+
+        @GetMapping
+        public List<ShareRow> list() {
+            return store.listShares().stream().map(ShareRow::of).toList();
+        }
+
+        @GetMapping("/storage")
+        public FileShareService.Storage storage() {
+            return service.storage();
+        }
+
+        @PostMapping
+        public ShareDetail create(@RequestBody ShareRequest req, @AuthenticationPrincipal Jwt jwt) {
+            String by = jwt == null ? null : jwt.getClaimAsString("preferred_username");
+            return detail(service.create(req.title(), req.expiresAt(), by).id());
+        }
+
+        @GetMapping("/{id}")
+        public ShareDetail get(@PathVariable long id) {
+            return detail(id);
+        }
+
+        /** Full update: title, expiry (null = never) and disabled. */
+        @PutMapping("/{id}")
+        public ShareDetail update(@PathVariable long id, @RequestBody ShareRequest req) {
+            service.update(id, req.title(), req.expiresAt(), Boolean.TRUE.equals(req.disabled()));
+            return detail(id);
+        }
+
+        @DeleteMapping("/{id}")
+        public ResponseEntity<Void> delete(@PathVariable long id) {
+            service.delete(id);
+            return ResponseEntity.noContent().build();
+        }
+
+        /** Raw body upload (not multipart): PUT the file's bytes, name and title in the query. */
+        @PutMapping("/{id}/files")
+        public FileRow upload(@PathVariable long id, @RequestParam String fileName,
+                              @RequestParam(required = false) String title, HttpServletRequest request) throws IOException {
+            return FileRow.of(service.upload(id, title, fileName, request.getContentType(),
+                    request.getContentLengthLong(), request.getInputStream()));
+        }
+
+        @PatchMapping("/{id}/files/{fileId}")
+        public FileRow rename(@PathVariable long id, @PathVariable long fileId, @RequestBody TitleRequest req) {
+            service.renameFile(id, fileId, req.title());
+            return FileRow.of(service.requireFile(id, fileId));
+        }
+
+        @PostMapping("/{id}/files/{fileId}/move")
+        public ResponseEntity<Void> move(@PathVariable long id, @PathVariable long fileId, @RequestParam int direction) {
+            service.moveFile(id, fileId, direction);
+            return ResponseEntity.noContent().build();
+        }
+
+        @DeleteMapping("/{id}/files/{fileId}")
+        public ResponseEntity<Void> deleteFile(@PathVariable long id, @PathVariable long fileId) {
+            service.deleteFile(id, fileId);
+            return ResponseEntity.noContent().build();
+        }
+
+        private ShareDetail detail(long id) {
+            Share s = service.require(id);
+            return new ShareDetail(s.id(), s.token(), s.title(), s.expiresAt(), s.disabled(), s.createdBy(), s.createdAt(),
+                    service.files(id).stream().map(FileRow::of).toList());
+        }
+    }
+
+    /** No sign-in: the token in the link is the permission. */
+    @RestController
+    @RequestMapping("/public/file-shares")
+    @RequiredArgsConstructor
+    public static class Public {
+
+        private final FileShareService service;
+
+        @GetMapping("/{token}")
+        public ResponseEntity<PublicShare> share(@PathVariable String token) {
+            Share s = service.openShare(token);
+            List<PublicFile> files = service.files(s.id()).stream()
+                    .map(f -> new PublicFile(f.id(), f.title(), f.fileName(), f.sizeBytes())).toList();
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PublicShare(s.title(), s.expiresAt(), files));
+        }
+
+        /** Spring answers Range requests for a Resource body (206), so browsers can resume large downloads. */
+        @GetMapping("/{token}/files/{fileId}")
+        public ResponseEntity<Resource> download(@PathVariable String token, @PathVariable long fileId,
+                                                 @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) {
+            Share s = service.openShare(token);
+            SharedFile f = service.requireFile(s.id(), fileId);
+            var path = service.pathOf(f);
+            if (!Files.isRegularFile(path)) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "This file is no longer available.");
+            }
+            if (range == null || range.replace(" ", "").startsWith("bytes=0-")) service.countDownload(f.id());
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, attachment(f.fileName()))
+                    .header("X-Robots-Tag", "noindex, nofollow")
+                    .cacheControl(CacheControl.noStore())
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .body(new FileSystemResource(path));
+        }
+    }
+
+    /**
+     * {@code attachment; filename="ascii fallback"; filename*=UTF-8''percent-encoded} (RFC 6266). Spring's builder
+     * puts RFC 2047 text ({@code =?UTF-8?Q?...?=}) in {@code filename=}, which some clients show literally.
+     */
+    static String attachment(String name) {
+        StringBuilder ascii = new StringBuilder();
+        for (char c : name.toCharArray()) ascii.append(c < 0x20 || c > 0x7e || c == '"' || c == '\\' ? '_' : c);
+        StringBuilder enc = new StringBuilder();
+        for (byte b : name.getBytes(StandardCharsets.UTF_8)) {
+            char c = (char) (b & 0xff);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "!#$&+-.^_`|~".indexOf(c) >= 0) {
+                enc.append(c);
+            } else {
+                enc.append('%').append(String.format("%02X", b & 0xff));
+            }
+        }
+        return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + enc;
+    }
+
+    /** Errors from these controllers come back as {"message": "..."} (Spring's default body drops the reason). */
+    @RestControllerAdvice(assignableTypes = {Admin.class, Public.class})
+    public static class Errors {
+        @ExceptionHandler(ResponseStatusException.class)
+        public ResponseEntity<Map<String, String>> status(ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode())
+                    .body(Map.of("message", e.getReason() == null ? "Request failed" : e.getReason()));
+        }
+    }
+}

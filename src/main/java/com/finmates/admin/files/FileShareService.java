@@ -1,0 +1,248 @@
+package com.finmates.admin.files;
+
+import com.finmates.admin.files.FileShareStore.Share;
+import com.finmates.admin.files.FileShareStore.SharedFile;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+/**
+ * Files an admin shares through a public link. Stored on disk under {@code fm-admin.files.dir}/{shareId}/{uuid}
+ * (ZFS on k8s-node-1 in the cluster); the original name is only used for the downloaded file's name.
+ */
+@Slf4j
+@Service
+public class FileShareService {
+
+    static final int TITLE_MAX = 200;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final FileShareStore store;
+    private final Path root;
+    private final long maxFileBytes;
+    private final long minFreeBytes;
+
+    public FileShareService(FileShareStore store,
+                            @Value("${fm-admin.files.dir:./data/files}") String dir,
+                            @Value("${fm-admin.files.max-file-bytes:21474836480}") long maxFileBytes,
+                            @Value("${fm-admin.files.min-free-bytes:2147483648}") long minFreeBytes) throws IOException {
+        this.store = store;
+        this.root = Path.of(dir).toAbsolutePath().normalize();
+        this.maxFileBytes = maxFileBytes;
+        this.minFreeBytes = minFreeBytes;
+        Files.createDirectories(root);
+        log.info("File shares stored in {} (max {} bytes per file)", root, maxFileBytes);
+    }
+
+    public record Storage(long usableBytes, long totalBytes, long maxFileBytes) {
+    }
+
+    public Storage storage() {
+        try {
+            var fs = Files.getFileStore(root);
+            return new Storage(fs.getUsableSpace(), fs.getTotalSpace(), maxFileBytes);
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Can't read the storage folder");
+        }
+    }
+
+    public Share create(String title, Instant expiresAt, String createdBy) {
+        return store.createShare(newToken(), cleanTitle(title, null), expiresAt, createdBy);
+    }
+
+    public Share require(long id) {
+        return store.share(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Share not found"));
+    }
+
+    public SharedFile requireFile(long shareId, long fileId) {
+        return store.file(shareId, fileId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "File not found"));
+    }
+
+    public void update(long id, String title, Instant expiresAt, boolean disabled) {
+        require(id);
+        store.updateShare(id, cleanTitle(title, null), expiresAt, disabled);
+    }
+
+    public void delete(long id) {
+        require(id);
+        store.deleteShare(id);
+        deleteTree(root.resolve(Long.toString(id)));
+    }
+
+    /** Streams the request body to disk; no multipart, so a multi-GB upload never sits in memory or a temp copy. */
+    public SharedFile upload(long shareId, String title, String fileName, String contentType, long contentLength,
+                             InputStream body) {
+        require(shareId);
+        if (contentLength > maxFileBytes) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Files can be at most " + gb(maxFileBytes));
+        }
+        Storage s = storage();
+        if (contentLength > 0 && s.usableBytes() - contentLength < minFreeBytes) {
+            throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE,
+                    "Not enough free space on the server (" + gb(s.usableBytes()) + " free)");
+        }
+        String name = cleanFileName(fileName);
+        String storageName = UUID.randomUUID().toString();
+        Path dir = root.resolve(Long.toString(shareId));
+        Path part = dir.resolve(storageName + ".part");
+        long written;
+        try {
+            Files.createDirectories(dir);
+            try (InputStream in = new LimitedInputStream(body, maxFileBytes)) {
+                written = Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (contentLength >= 0 && written != contentLength) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The upload was cut off; try again");
+            }
+            if (written == 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The file is empty");
+            }
+            Files.move(part, dir.resolve(storageName), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            try {
+                Files.deleteIfExists(part);
+            } catch (IOException ignored) {
+            }
+            if (e instanceof ResponseStatusException rse) throw rse;
+            if (e instanceof TooLargeException) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Files can be at most " + gb(maxFileBytes));
+            }
+            log.warn("Upload to share {} failed: {}", shareId, e.toString());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The upload didn't finish; try again");
+        }
+        String type = contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType.trim();
+        if (type.length() > 150) type = "application/octet-stream";
+        return store.addFile(shareId, cleanTitle(title, name), name, type, written, storageName);
+    }
+
+    public void renameFile(long shareId, long fileId, String title) {
+        SharedFile f = requireFile(shareId, fileId);
+        store.renameFile(shareId, fileId, cleanTitle(title, f.fileName()));
+    }
+
+    public void moveFile(long shareId, long fileId, int direction) {
+        requireFile(shareId, fileId);
+        store.moveFile(shareId, fileId, direction < 0 ? -1 : 1);
+    }
+
+    public void deleteFile(long shareId, long fileId) {
+        SharedFile f = requireFile(shareId, fileId);
+        store.deleteFile(shareId, fileId);
+        try {
+            Files.deleteIfExists(pathOf(f));
+        } catch (IOException e) {
+            log.warn("Could not delete {}: {}", pathOf(f), e.toString());
+        }
+    }
+
+    /** The share behind a public link, or 404/410 when there is none or it is closed. */
+    public Share openShare(String token) {
+        Share s = store.shareByToken(token == null ? "" : token)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "This link doesn't exist."));
+        if (!s.openAt(Instant.now())) {
+            throw new ResponseStatusException(HttpStatus.GONE, "This link has expired.");
+        }
+        return s;
+    }
+
+    public List<SharedFile> files(long shareId) {
+        return store.files(shareId);
+    }
+
+    public Path pathOf(SharedFile f) {
+        return root.resolve(Long.toString(f.shareId())).resolve(f.storageName());
+    }
+
+    public void countDownload(long fileId) {
+        store.countDownload(fileId);
+    }
+
+    static String newToken() {
+        byte[] b = new byte[16];
+        RANDOM.nextBytes(b);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+    }
+
+    /** Last path segment, no control characters, at most 255 characters. */
+    static String cleanFileName(String raw) {
+        String s = raw == null ? "" : raw;
+        s = s.substring(Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')) + 1);
+        s = s.replaceAll("[\\p{Cntrl}]", "").strip();
+        if (s.isEmpty() || s.equals(".") || s.equals("..")) s = "file";
+        return s.length() > 255 ? s.substring(s.length() - 255) : s;
+    }
+
+    /** Blank title = the file name without its extension (or "Untitled" for a share). */
+    static String cleanTitle(String raw, String fileName) {
+        String s = raw == null ? "" : raw.replaceAll("[\\p{Cntrl}]", " ").strip();
+        if (s.isEmpty() && fileName != null) {
+            int dot = fileName.lastIndexOf('.');
+            s = dot > 0 ? fileName.substring(0, dot) : fileName;
+        }
+        if (s.isEmpty()) s = "Untitled";
+        return s.length() > TITLE_MAX ? s.substring(0, TITLE_MAX) : s;
+    }
+
+    static String gb(long bytes) {
+        return String.format("%.1f GB", bytes / 1_073_741_824.0);
+    }
+
+    private static void deleteTree(Path dir) {
+        if (!Files.exists(dir)) return;
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    log.warn("Could not delete {}: {}", p, e.toString());
+                }
+            });
+        } catch (IOException e) {
+            log.warn("Could not delete {}: {}", dir, e.toString());
+        }
+    }
+
+    static final class TooLargeException extends IOException {
+    }
+
+    /** Fails the copy once more than {@code max} bytes arrive, even when the client sent no Content-Length. */
+    static final class LimitedInputStream extends FilterInputStream {
+        private final long max;
+        private long count;
+
+        LimitedInputStream(InputStream in, long max) {
+            super(in);
+            this.max = max;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0 && ++count > max) throw new TooLargeException();
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buf, int off, int len) throws IOException {
+            int n = super.read(buf, off, len);
+            if (n > 0 && (count += n) > max) throw new TooLargeException();
+            return n;
+        }
+    }
+}

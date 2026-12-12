@@ -521,3 +521,30 @@ The old news engine is gone: `/api/admin/news`, `AdminNewsService` (and its copy
 the `admin_news` / aggregator news entities, `SchemaInitializer` (it only altered `admin_news`) and the
 `totalNewsArticles` stat. Articles are managed in fm-content (`/api/content/admin/**`) from the frontend's
 Content section. `admin_news` in the main DB is dropped by hand (no Flyway there).
+
+## Admin › Files: file shares (2026-12-11)
+
+Package `com.finmates.admin.files`. An admin creates a **share** (title, optional expiry, on/off) and uploads files into
+it; each file has its own **title**. The share has one public link, `https://finmates.com/f/<token>` (page in
+finmates-front), which lists the files by title with a Download button each.
+- **Storage:** disk, `fm-admin.files.dir` (env `FM_ADMIN_FILES_DIR`; k8s `/data/files` = hostPath
+  `/mnt/zfs1/admin-files` on k8s-node-1, see `deployment.yaml`). Layout `{shareId}/{uuid}`; the original file name is
+  only used as the download name. Max 20 GB per file (`FM_ADMIN_FILES_MAX_BYTES`); an upload is refused (507) if less
+  than 2 GB would stay free.
+- **Tables** `admin_file_share`, `admin_file_share_file` in the main DB, plain JDBC (`FileShareStore`), created at
+  startup with `CREATE TABLE IF NOT EXISTS` (the main EMF validates in k8s, so no JPA entity). No audit rows:
+  `audit_log.target_type` has a CHECK constraint (owned by finmates-main).
+- **Admin API** (`/api/admin/file-shares`, ROLE_ADMIN): `GET` list (file count, size, downloads), `GET /storage`,
+  `POST {title, expiresAt}`, `GET /{id}`, `PUT /{id} {title, expiresAt|null, disabled}`, `DELETE /{id}` (removes the
+  folder), `PUT /{id}/files?fileName=&title=` with the **raw file as the body** (streamed to `.part`, then renamed;
+  not multipart, so nothing is buffered), `PATCH /{id}/files/{fileId} {title}`, `POST /{id}/files/{fileId}/move?direction=-1|1`,
+  `DELETE /{id}/files/{fileId}`. Errors are `{message}`.
+- **Public API** (no sign-in; GET/HEAD permitted in `SecurityConfig`, CORS for finmates.com): `GET /public/file-shares/{token}`
+  → `{title, expiresAt, files:[{id,title,fileName,sizeBytes}]}`; 404 unknown, 410 expired or turned off.
+  `GET /public/file-shares/{token}/files/{fileId}` streams the file as an attachment (RFC 6266 name header built by
+  hand, Range requests answered with 206 so downloads resume). Downloads count once per full or from-zero request.
+- Token = 16 random bytes, base64url (22 chars). Anyone with the link can download until it expires or is turned off.
+- **Ingress** (`ingress.yaml`, admin-panel.finmates.com): `proxy-body-size 0`, request/response buffering off,
+  1 h timeouts, so multi-GB uploads and downloads stream. Jenkins doesn't apply `ingress.yaml`; apply it by hand
+  after changing it.
+- Tests: `FileShareServiceTest` (upload, limits, cut-off upload, expiry, names, header).
