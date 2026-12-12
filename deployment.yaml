@@ -90,10 +90,11 @@ spec:
       imagePullSecrets:
         - name: nexus-registry-secret
       schedulerName: default-scheduler
+  # Recreate: stop the old pod before starting the new one, so there's never a second admin-panel pod. Two pods
+  # would share /data/files and could both convert the same video. Cost: the admin panel and public file pages are
+  # down for the ~2 min the new pod takes to start. rollingUpdate: null removes the old settings on kubectl apply.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 25%
-      maxSurge: 25%
+    type: Recreate
+    rollingUpdate: null
   revisionHistoryLimit: 10
   progressDeadlineSeconds: 600
