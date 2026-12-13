@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.finmates.admin.entity.main.AdminUser;
 import com.finmates.admin.repository.main.AdminUserRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -39,7 +40,7 @@ public class AdminAiController {
     private final String agentUrl;
     private final String secret;
 
-    public AdminAiController(RestTemplate http, AdminUserRepository users,
+    public AdminAiController(@Qualifier("restTemplate") RestTemplate http, AdminUserRepository users,
                              @Value("${fm-admin.fm-agent.base-url:http://localhost:8099}") String agentUrl,
                              @Value("${fm-admin.internal-secret:dev-local-secret}") String secret) {
         this.http = http;

@@ -5,6 +5,7 @@ import com.finmates.admin.entity.main.AdminUser;
 import com.finmates.admin.repository.main.AdminUserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -75,5 +76,19 @@ class AdminAiControllerTest {
         server.expect(requestTo("http://agent/api/internal/agent/report?days=30"))
                 .andRespond(req -> { throw new java.net.ConnectException("refused"); });
         assertThat(controller.report(30).getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+    }
+
+    @Test
+    void springPicksTheSharedRestTemplate() {
+        // The app has two RestTemplate beans; without @Qualifier the service fails to start.
+        RestTemplate shared = new RestTemplate();
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
+            ctx.registerBean("restTemplate", RestTemplate.class, () -> shared);
+            ctx.registerBean("healthRestTemplate", RestTemplate.class, () -> new RestTemplate());
+            ctx.registerBean(AdminUserRepository.class, () -> mock(AdminUserRepository.class));
+            ctx.registerBean(AdminAiController.class);
+            ctx.refresh();
+            assertThat(ctx.getBean(AdminAiController.class)).extracting("http").isSameAs(shared);
+        }
     }
 }
