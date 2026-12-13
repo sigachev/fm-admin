@@ -591,3 +591,9 @@ would stop showing link previews. Test: `FileShareNoIndexFilterTest`.
 
 `AdminMailAccountsController` (`/api/admin/mail-accounts/check`, `GET|POST /fix`) passes through to finmates-main's
 mailbox check (`FmMainClient.mailAccounts`, status and body as they are). The work is in finmates-main.
+
+## Admin › AI usage (2026-12-13)
+`ai/AdminAiController`: `GET /api/admin/ai/report?days=` (1..365) passes fm-agent's
+`/api/internal/agent/report` through (X-Internal-Secret, `fm-admin.fm-agent.base-url`, env `FM_AGENT_URL`, k8s
+`http://agent`) and adds usernames to the top users from the main DB. `POST /api/admin/ai/eval/run` starts an eval run.
+fm-agent errors come back as `{message}` with its status; unreachable = 502. Test: `AdminAiControllerTest`.
