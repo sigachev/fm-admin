@@ -597,3 +597,9 @@ mailbox check (`FmMainClient.mailAccounts`, status and body as they are). The wo
 `/api/internal/agent/report` through (X-Internal-Secret, `fm-admin.fm-agent.base-url`, env `FM_AGENT_URL`, k8s
 `http://agent`) and adds usernames to the top users from the main DB. `POST /api/admin/ai/eval/run` starts an eval run.
 fm-agent errors come back as `{message}` with its status; unreachable = 502. Test: `AdminAiControllerTest`.
+
+## Default RestTemplate (2026-12-13)
+
+`restTemplate` in `DataSourceConfig` is `@Primary`; `healthRestTemplate` must be asked for with
+`@Qualifier("healthRestTemplate")`. Without `@Primary`, Spring guessed by parameter name, and AdminAiController
+(parameter `http`) crashed admin-panel on startup. Test: `RestTemplateBeansTest`.

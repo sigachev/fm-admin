@@ -44,6 +44,9 @@ public class DataSourceConfig {
     private DataSource aggregatorDataSourceRef;
 
     // ── RestTemplate for HTTP calls (e.g., AggregatorClient) ────────────────────────
+    // @Primary: an unqualified RestTemplate gets this one. Without it Spring has to guess between this and
+    // healthRestTemplate by parameter name, and a new class that names its parameter differently fails at startup.
+    @Primary
     @Bean
     public RestTemplate restTemplate() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
