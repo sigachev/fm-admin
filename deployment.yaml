@@ -42,6 +42,8 @@ spec:
                   name: fm-internal-secret
                   key: internal-shared-secret
             # Admin › Files: uploaded files live on ZFS (volume admin-files below).
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
+              value: "true"
             - name: FM_ADMIN_FILES_DIR
               value: /data/files
             - name: POSTGRES_USER
@@ -56,19 +58,29 @@ spec:
                   key: POSTGRES_PASSWORD
           # Without a readiness probe the old pod was stopped as soon as the new container started, so
           # the ingress sent traffic to a pod still booting (no CORS headers -> browser "CORS" errors).
-          readinessProbe:
-            httpGet:
-              path: /actuator/health
-              port: 80
-            initialDelaySeconds: 20
-            periodSeconds: 5
-            failureThreshold: 3
+          # The probes use Spring's liveness/readiness groups, not the full /actuator/health: that one also checks
+          # both databases and, with a 1 s timeout, took the pod out of service when a query was slow.
           startupProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/liveness
               port: 80
             periodSeconds: 5
+            timeoutSeconds: 5
             failureThreshold: 60   # up to 5 minutes to boot on 0.5 CPU
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 80
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 80
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           volumeMounts:
             - name: admin-files
               mountPath: /data/files

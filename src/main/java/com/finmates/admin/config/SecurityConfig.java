@@ -139,7 +139,7 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/health").permitAll()
+                .requestMatchers("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                 // Spring forwards an unhandled exception to /error. Without this, denyAll() below turned every
                 // server error on /api/admin/** into a 403, which looked like a permissions problem.
                 .requestMatchers("/error").permitAll()

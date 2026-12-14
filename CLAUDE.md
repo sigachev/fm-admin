@@ -603,3 +603,17 @@ fm-agent errors come back as `{message}` with its status; unreachable = 502. Tes
 `restTemplate` in `DataSourceConfig` is `@Primary`; `healthRestTemplate` must be asked for with
 `@Qualifier("healthRestTemplate")`. Without `@Primary`, Spring guessed by parameter name, and AdminAiController
 (parameter `http`) crashed admin-panel on startup. Test: `RestTemplateBeansTest`.
+
+## Jenkins rolls back a version that never starts (2026-12-13)
+
+This deployment stops the old pod before starting the new one (single pod by design). If the new pod isn't ready within
+5 minutes, Jenkins runs `kubectl rollout undo` and fails the build, so a broken version means a few minutes of downtime,
+not an outage until someone notices.
+
+
+## Probes use the liveness/readiness groups (2026-12-13)
+
+admin-panel's startup/readiness/liveness probes call `/actuator/health/liveness` and `/readiness` (timeout 5 s), not the
+full `/actuator/health`, which also checks both databases and with Kubernetes' 1 s default timeout took the pod out of
+service when a query was slow. Both paths are open without a token (`ProbePathsSecurityTest`). The deploy step no longer
+ignores a failed `kubectl apply`.

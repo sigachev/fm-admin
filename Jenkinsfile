@@ -71,9 +71,17 @@ pipeline {
                 script {
                     // Point the manifest at this build's image (workspace copy only; the repo keeps :latest).
                     sh "sed -i 's#${REPOSITORY_URI}/${DOCKER_IMAGE}:latest#${REPOSITORY_URI}/${DOCKER_IMAGE}:${IMAGE_TAG}#g' deployment.yaml"
-                    sh 'kubectl apply -f deployment.yaml -n dev || true'
-                    // The new image tag in the manifest triggers the rollout; wait for it so a failed deploy fails the build.
-                    sh "kubectl rollout status deployment/${env.DEPLOYMENT_NAME} -n ${env.K8S_NAMESPACE} --timeout=5m"
+                    sh 'kubectl apply -f deployment.yaml -n dev'
+                    // The old pod is stopped before the new one starts, so a version that never becomes ready would leave the
+                    // service down: roll back to the previous version and fail the build.
+                    try {
+                        sh "kubectl rollout status deployment/${env.DEPLOYMENT_NAME} -n ${env.K8S_NAMESPACE} --timeout=5m"
+                    } catch (err) {
+                        echo "New version never became ready; rolling back to the previous one."
+                        sh "kubectl rollout undo deployment/${env.DEPLOYMENT_NAME} -n ${env.K8S_NAMESPACE}"
+                        sh "kubectl rollout status deployment/${env.DEPLOYMENT_NAME} -n ${env.K8S_NAMESPACE} --timeout=5m || true"
+                        throw err
+                    }
                     echo "Deployed ${REPOSITORY_URI}/${DOCKER_IMAGE}:${IMAGE_TAG}. Roll back: kubectl rollout undo deployment/${env.DEPLOYMENT_NAME} -n ${env.K8S_NAMESPACE}"
                 }
             }
