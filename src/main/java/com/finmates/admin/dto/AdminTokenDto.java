@@ -25,6 +25,7 @@ public class AdminTokenDto {
     private String website;
     private String twitter;
     private String whitepaper;
+    private String coinpaprikaId;
     private Instant createdAt;
     private Instant updatedAt;
 
