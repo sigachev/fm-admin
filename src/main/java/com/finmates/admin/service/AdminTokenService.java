@@ -205,6 +205,19 @@ public class AdminTokenService {
         AdminAsset asset = assetRepository.findBySymbolIgnoreCase(symbol)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Token not found: " + symbol));
 
+        String newCoin = request.getCoinpaprikaId() == null ? null : request.getCoinpaprikaId().trim();
+        if (newCoin != null && !newCoin.equals(asset.getCoinpaprikaId())) {
+            if (!newCoin.isEmpty() && !newCoin.matches("[a-z0-9][a-z0-9-]{1,99}")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Not a CoinPaprika coin id: " + newCoin);
+            }
+            asset.setCoinpaprikaId(newCoin.isEmpty() ? null : newCoin);
+            // They described the old coin; the next metadata run fills them for the new one.
+            asset.setDescription(null);
+            asset.setWebsite(null);
+            asset.setTwitter(null);
+            asset.setWhitepaper(null);
+        }
+
         if (request.getName() != null && !request.getName().isBlank()) {
             asset.setName(request.getName());
         }
@@ -455,6 +468,7 @@ public class AdminTokenService {
                 .logoUrl(asset.getLogoUrl())
                 .description(asset.getDescription())
                 .website(asset.getWebsite())
+                .coinpaprikaId(asset.getCoinpaprikaId())
                 .twitter(asset.getTwitter())
                 .whitepaper(asset.getWhitepaper())
                 .createdAt(asset.getCreatedAt())

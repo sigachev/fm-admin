@@ -172,7 +172,7 @@ GET    /api/admin/tokens                  paginated token list (?search= &source
 GET    /api/admin/tokens/stats            aggregate counts: { totalTokens, activeTokens } — use for stat panels, not data?.totalElements / page filtering
 GET    /api/admin/tokens/{symbol}         token detail with price/volume data
 POST   /api/admin/tokens                  create new token { "symbol", "name", "rank" }
-PUT    /api/admin/tokens/{symbol}         update token metadata
+PUT    /api/admin/tokens/{symbol}         update token metadata (name, rank, logoUrl, description, links, coinpaprikaId)
 PATCH  /api/admin/tokens/{symbol}/active  toggle active status
 DELETE /api/admin/tokens/{symbol}         delete token
 POST   /api/admin/tokens/metadata/fetch   fetch metadata from CoinPaprika for all tokens
@@ -617,3 +617,13 @@ admin-panel's startup/readiness/liveness probes call `/actuator/health/liveness`
 full `/actuator/health`, which also checks both databases and with Kubernetes' 1 s default timeout took the pod out of
 service when a query was slow. Both paths are open without a token (`ProbePathsSecurityTest`). The deploy step no longer
 ignores a failed `kubectl apply`.
+
+## Token's CoinPaprika id is editable (2026-12-19)
+
+`PUT /api/admin/tokens/{symbol}` accepts `coinpaprikaId` (and the token DTO returns it). It pins which coin a token is:
+the aggregator's metadata run keeps a set id instead of guessing by ticker, and its reference price check compares
+exchange prices to that coin. Use it when an exchange's ticker is a different coin than the record (TON was
+"Tokamak Network" while exchanges trade Toncoin). Changing it clears description, website, twitter and whitepaper
+(they described the old coin) unless the same request sets them; the next metadata fetch fills them. The aggregator
+also switches records by itself when 2+ exchanges disagree with the coin (`TokenIdentityService`).
+Test: `UpdateTokenCoinpaprikaIdTest`.

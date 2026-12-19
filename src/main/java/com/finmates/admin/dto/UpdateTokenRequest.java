@@ -18,4 +18,10 @@ public class UpdateTokenRequest {
     private String website;
     private String twitter;
     private String whitepaper;
+    /**
+     * CoinPaprika coin id ("toncoin-the-open-network"). Pins which coin this token is: the aggregator's metadata run and
+     * its reference price check use it instead of guessing by ticker. Changing it clears the description and links
+     * (they described the old coin) unless the same request sets them.
+     */
+    private String coinpaprikaId;
 }
