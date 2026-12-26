@@ -107,6 +107,12 @@
             <version>4.12.0</version>
             <scope>test</scope>
         </dependency>
+        <!-- Analytics: reads the local IP location database (DB-IP City Lite, .mmdb) -->
+        <dependency>
+            <groupId>com.maxmind.db</groupId>
+            <artifactId>maxmind-db</artifactId>
+            <version>3.1.1</version>
+        </dependency>
     </dependencies>
 
     <build>

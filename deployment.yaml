@@ -46,6 +46,9 @@ spec:
               value: "true"
             - name: FM_ADMIN_FILES_DIR
               value: /data/files
+            # Admin › Analytics: IP location database (about 130 MB, refreshed monthly).
+            - name: FM_ADMIN_GEO_DIR
+              value: /data/geo
             - name: POSTGRES_USER
               valueFrom:
                 secretKeyRef:
@@ -84,6 +87,8 @@ spec:
           volumeMounts:
             - name: admin-files
               mountPath: /data/files
+            - name: admin-geo
+              mountPath: /data/geo
           resources:
             limits:
               cpu: 500m
@@ -97,6 +102,10 @@ spec:
         - name: admin-files
           hostPath:
             path: /mnt/zfs1/admin-files
+            type: DirectoryOrCreate
+        - name: admin-geo
+          hostPath:
+            path: /mnt/zfs1/admin-geo
             type: DirectoryOrCreate
       nodeSelector:
         kubernetes.io/hostname: k8s-node-1
