@@ -627,3 +627,22 @@ exchange prices to that coin. Use it when an exchange's ticker is a different co
 (they described the old coin) unless the same request sets them; the next metadata fetch fills them. The aggregator
 also switches records by itself when 2+ exchanges disagree with the coin (`TokenIdentityService`).
 Test: `UpdateTokenCoinpaprikaIdTest`.
+
+## Admin › Analytics (2026-12-26)
+
+Package `com.finmates.admin.analytics`: who visits finmates.com, from where, what they open and for how long.
+- **Collecting:** `VisitCollector`, `POST /public/visits` (open, finmates.com origins only, 16 KB, 240 a minute per IP; JSON as
+  text/plain) and `POST /public/visits/me?session=` (any signed-in member; links the visit to `users.keycloak_id`; admins mark it as
+  team). Requests go into a queue (5,000) and one thread writes them, so at most one connection of the small main pool is used.
+- **What is kept** is decided in `VisitRules`: no query strings, private addresses masked (`/f/:link`, `/mail`, `/strategies/:id`…; add
+  a rule for each new route with a secret or private id), IPs shortened (a.b.c.0 or /48), bots marked by user agent or webdriver.
+- **Tables** `analytics_session` (a visit) and `analytics_page_view` in the main DB, created at startup by `VisitStore` (plain JDBC).
+  Kept 396 days (nightly purge), which also unlinks accounts deleted 30+ days ago.
+- **Places:** `GeoLookup` reads DB-IP City Lite (CC BY 4.0, link required on pages that show it) from `fm-admin.analytics.geo-dir` (k8s
+  `/data/geo` = `/mnt/zfs1/admin-geo`). It downloads the month's file (~60 MB, 125 MB unpacked) after a start and nightly; memory-mapped.
+  Without it visits are saved without a place. Needs outbound HTTPS to download.db-ip.com.
+- **Reports** `GET /api/admin/analytics/{overview,live,places,pages,breakdown,visits,visits/{id}}`, all with the same filter
+  (`AnalyticsFilter`: from, to, tz, who, country (`??` = unknown), city, device, source, channel, path (`/token/*` = section), q, userId,
+  visitorId, team, bots). Periods are by the visit's start. Bots and team are left out unless asked for.
+- Tests: `VisitRulesTest`, `VisitCollectorTest`; the SQL in `AnalyticsReportsDbTest`, which only runs with `ANALYTICS_TEST_DB` set to an
+  empty scratch Postgres (it empties the tables), so Jenkins skips it.
