@@ -52,7 +52,7 @@ class VisitCollectorTest {
     private static MockHttpServletRequestBuilder visit(String origin, String ip, String pages) {
         return post("/public/visits").contentType(MediaType.TEXT_PLAIN).header("Origin", origin)
                 .header("X-Real-IP", ip).header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Firefox/140.0")
-                .content("{\"visitor\":\"" + UUID.randomUUID() + "\",\"session\":\"" + SESSION + "\",\"pages\":" + pages + "}");
+                .content("{\"visitor\":\"" + UUID.randomUUID() + "\",\"session\":\"" + SESSION + "\",\"consentVersion\":1,\"consentedAt\":\"2026-12-26T10:00:00Z\",\"pages\":" + pages + "}");
     }
 
     private static String page(String path, long ago, long active) {
@@ -74,6 +74,25 @@ class VisitCollectorTest {
         assertThat(v.activeMs()).as("never longer than the page was open").isEqualTo(20_000);
         assertThat(v.scrollPct()).isEqualTo(100);
         assertThat(Duration.between(v.startedAt(), Instant.now())).isBetween(Duration.ofSeconds(20), Duration.ofSeconds(25));
+    }
+
+    @Test
+    void storesNothingWithoutConsent() throws Exception {
+        mvc.perform(post("/public/visits").header("Origin", "https://finmates.com").content("{\"visitor\":\"" + UUID.randomUUID()
+                + "\",\"session\":\"" + SESSION + "\",\"pages\":" + page("/", 0, 0) + "}")).andExpect(status().isBadRequest());
+        verify(store, after(300).never()).save(any());
+    }
+
+    @Test
+    void keepsOnlyKnownEvents() throws Exception {
+        when(geo.find(any())).thenReturn(GeoLookup.Place.UNKNOWN);
+        String events = "[],\"events\":[{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"sign_up\",\"ago\":5},{\"id\":\""
+                + UUID.randomUUID() + "\",\"name\":\"<script>\",\"ago\":5}]";
+        mvc.perform(visit("203.0.113.10", events)).andExpect(status().isNoContent());
+        ArgumentCaptor<VisitStore.Hit> hit = ArgumentCaptor.forClass(VisitStore.Hit.class);
+        verify(store, timeout(3000)).save(hit.capture());
+        assertThat(hit.getValue().events()).extracting(VisitStore.Event::name).containsExactly("sign_up");
+        assertThat(hit.getValue().consent().at()).isEqualTo("2026-12-26T10:00:00Z");
     }
 
     @Test

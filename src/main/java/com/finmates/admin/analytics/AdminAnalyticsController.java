@@ -68,6 +68,12 @@ public class AdminAnalyticsController {
         return reports.breakdown(f);
     }
 
+    /** Two funnels and who converted, split by where the visitor first came from: by=channel, source, campaign, country or device. */
+    @GetMapping("/conversions")
+    public Map<String, Object> conversions(@ModelAttribute AnalyticsFilter f, @RequestParam(defaultValue = "channel") String by) {
+        return reports.conversions(f, by);
+    }
+
     @GetMapping("/visits")
     public Map<String, Object> visits(@ModelAttribute AnalyticsFilter f, @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "25") int size) {
@@ -281,6 +287,36 @@ class AnalyticsReports {
         return out;
     }
 
+    /** Counted per visitor over the whole period; a step counts only when the ones before it happened too. */
+    Map<String, Object> conversions(AnalyticsFilter f, String by) {
+        if (!List.of("channel", "source", "campaign", "country", "device").contains(by)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown split");
+        }
+        Scope c = scope(f);
+        String people = with(c) + """
+                , p AS (SELECT s.visitor_id, BOOL_OR(v.path IN ('/sign-up', '/sign-in')) AS form, BOOL_OR(v.path = '/swap') AS swap_page
+                        FROM analytics_page_view v JOIN s ON s.id = v.session_id GROUP BY 1),
+                e AS (SELECT s.visitor_id, BOOL_OR(e.name = 'sign_up') AS signed_up, BOOL_OR(e.name = 'wallet_connected') AS wallet,
+                             BOOL_OR(e.name = 'swap') AS swapped, BOOL_OR(e.name = 'strategy_created') AS strategy
+                      FROM analytics_event e JOIN s ON s.id = e.session_id GROUP BY 1),
+                g AS (SELECT visitor_id, (ARRAY_AGG(%s ORDER BY started_at, id))[1] AS name, BOOL_OR(user_id IS NOT NULL) AS signed_in
+                      FROM s GROUP BY 1),
+                w AS (SELECT g.*, COALESCE(p.form, FALSE) AS form, COALESCE(p.swap_page, FALSE) AS swap_page,
+                             COALESCE(e.signed_up, FALSE) AS signed_up, COALESCE(e.wallet, FALSE) AS wallet,
+                             COALESCE(e.swapped, FALSE) AS swapped, COALESCE(e.strategy, FALSE) AS strategy
+                      FROM g LEFT JOIN p USING (visitor_id) LEFT JOIN e USING (visitor_id))
+                """.formatted(by);
+        Map<String, Object> n = rows(people + """
+                SELECT COUNT(*) AS visited, COUNT(*) FILTER (WHERE form) AS form, COUNT(*) FILTER (WHERE form AND signed_up) AS account,
+                       COUNT(*) FILTER (WHERE form AND signed_up AND signed_in) AS member,
+                       COUNT(*) FILTER (WHERE swap_page) AS "swapPage", COUNT(*) FILTER (WHERE swap_page AND wallet) AS wallet,
+                       COUNT(*) FILTER (WHERE swap_page AND wallet AND swapped) AS swapped FROM w""", c.params()).get(0);
+        return Map.of("steps", n, "by", rows(people + """
+                SELECT name, COUNT(*) AS visitors, COUNT(*) FILTER (WHERE signed_up) AS accounts, COUNT(*) FILTER (WHERE wallet) AS wallets,
+                       COUNT(*) FILTER (WHERE swapped) AS swaps, COUNT(*) FILTER (WHERE strategy) AS strategies
+                FROM w GROUP BY name ORDER BY visitors DESC, name LIMIT 100""", c.params()));
+    }
+
     private static final String VISIT_COLUMNS = """
             t.id, t.visitor_id AS "visitorId", t.user_id AS "userId", u.username, t.new_visitor AS "newVisitor",
             t.started_at AS "startedAt", t.last_seen_at AS "lastSeenAt", (t.last_seen_at > NOW() - INTERVAL '5 minutes') AS online,
@@ -312,6 +348,7 @@ class AnalyticsReports {
         out.put("pages", rows("""
                 SELECT id, path, title, started_at AS "startedAt", active_ms AS "activeMs", scroll_pct AS scroll
                 FROM analytics_page_view WHERE session_id = :id ORDER BY started_at, id LIMIT 500""", p));
+        out.put("events", rows("SELECT id, name, at FROM analytics_event WHERE session_id = :id ORDER BY at, id LIMIT 100", p));
         return out;
     }
 

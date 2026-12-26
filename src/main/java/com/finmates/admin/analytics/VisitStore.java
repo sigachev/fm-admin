@@ -18,9 +18,16 @@ public class VisitStore {
     public record View(UUID id, String path, String title, Instant startedAt, long activeMs, int scrollPct) {
     }
 
+    public record Event(UUID id, String name, Instant at) {
+    }
+
+    /** What the visitor agreed to, and when (kept with the visit as proof). */
+    public record Consent(int version, Instant at) {
+    }
+
     public record Hit(UUID sessionId, UUID visitorId, Instant at, GeoLookup.Place place, String ip, VisitRules.Device device,
                       Integer screenWidth, String language, String timezone, VisitRules.Source source, String campaign,
-                      boolean team, List<View> views) {
+                      boolean team, Consent consent, List<View> views, List<Event> events) {
     }
 
     private static final String SCHEMA = """
@@ -47,7 +54,9 @@ public class VisitStore {
                 channel VARCHAR(20) NOT NULL,
                 campaign VARCHAR(100),
                 bot BOOLEAN NOT NULL DEFAULT FALSE,
-                team BOOLEAN NOT NULL DEFAULT FALSE
+                team BOOLEAN NOT NULL DEFAULT FALSE,
+                consent_version SMALLINT NOT NULL,
+                consented_at TIMESTAMPTZ NOT NULL
             );
             CREATE TABLE IF NOT EXISTS analytics_page_view (
                 id UUID PRIMARY KEY,
@@ -58,6 +67,13 @@ public class VisitStore {
                 active_ms BIGINT NOT NULL DEFAULT 0,
                 scroll_pct SMALLINT NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS analytics_event (
+                id UUID PRIMARY KEY,
+                session_id UUID NOT NULL REFERENCES analytics_session(id) ON DELETE CASCADE,
+                name VARCHAR(40) NOT NULL,
+                at TIMESTAMPTZ NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_analytics_event_session ON analytics_event (session_id);
             CREATE INDEX IF NOT EXISTS idx_analytics_session_started ON analytics_session (started_at);
             CREATE INDEX IF NOT EXISTS idx_analytics_session_seen ON analytics_session (last_seen_at);
             CREATE INDEX IF NOT EXISTS idx_analytics_session_visitor ON analytics_session (visitor_id);
@@ -84,9 +100,10 @@ public class VisitStore {
         Instant start = h.views().stream().map(View::startedAt).min(Instant::compareTo).orElse(h.at());
         jdbc.update("""
                 INSERT INTO analytics_session AS s (id, visitor_id, started_at, last_seen_at, new_visitor, country, region, city,
-                    lat, lon, ip_short, device, browser, os, screen_width, language, timezone, source, channel, campaign, bot, team)
+                    lat, lon, ip_short, device, browser, os, screen_width, language, timezone, source, channel, campaign, bot, team,
+                    consent_version, consented_at)
                 VALUES (?, ?, ?, ?, NOT EXISTS (SELECT 1 FROM analytics_session o WHERE o.visitor_id = ? AND o.id <> ?),
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (id) DO UPDATE SET
                     last_seen_at = GREATEST(s.last_seen_at, EXCLUDED.last_seen_at),
                     started_at = LEAST(s.started_at, EXCLUDED.started_at),
@@ -101,7 +118,8 @@ public class VisitStore {
                 h.sessionId(), h.visitorId(), Timestamp.from(start), Timestamp.from(h.at()), h.visitorId(), h.sessionId(),
                 h.place().country(), h.place().region(), h.place().city(), h.place().lat(), h.place().lon(), h.ip(),
                 h.device().type(), h.device().browser(), h.device().os(), h.screenWidth(), h.language(), h.timezone(),
-                h.source().source(), h.source().channel(), h.campaign(), h.device().bot(), h.team());
+                h.source().source(), h.source().channel(), h.campaign(), h.device().bot(), h.team(),
+                h.consent().version(), Timestamp.from(h.consent().at()));
         jdbc.batchUpdate("""
                 INSERT INTO analytics_page_view AS v (id, session_id, path, title, started_at, active_ms, scroll_pct)
                 SELECT ?, s.id, ?, ?, ?, ?, ? FROM analytics_session s WHERE s.id = ? AND s.visitor_id = ?
@@ -113,6 +131,10 @@ public class VisitStore {
                 """,
                 h.views().stream().map(v -> new Object[]{v.id(), v.path(), v.title(), Timestamp.from(v.startedAt()),
                         v.activeMs(), v.scrollPct(), h.sessionId(), h.visitorId()}).toList());
+        jdbc.batchUpdate("""
+                INSERT INTO analytics_event (id, session_id, name, at)
+                SELECT ?, s.id, ?, ? FROM analytics_session s WHERE s.id = ? AND s.visitor_id = ? ON CONFLICT (id) DO NOTHING
+                """, h.events().stream().map(e -> new Object[]{e.id(), e.name(), Timestamp.from(e.at()), h.sessionId(), h.visitorId()}).toList());
     }
 
     public void setMember(UUID sessionId, String keycloakId, boolean team) {

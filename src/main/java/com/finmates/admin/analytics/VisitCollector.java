@@ -23,6 +23,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -48,10 +49,18 @@ public class VisitCollector {
     record PageIn(UUID id, String path, String title, long ago, long active, int scroll) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record EventIn(UUID id, String name, long ago) {
+    }
+
+    /** The steps the funnels count. Anything else is ignored. */
+    static final Set<String> EVENTS = Set.of("sign_up", "wallet_connected", "swap", "strategy_created");
+
     /** ago / active are milliseconds, counted in the browser, so its clock doesn't matter. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     record VisitIn(UUID visitor, UUID session, List<PageIn> pages, String referrer, String utmSource, String utmMedium,
-                   String utmCampaign, String timezone, String language, Integer width, boolean team, boolean webdriver) {
+                   String utmCampaign, String timezone, String language, Integer width, boolean team, boolean webdriver,
+                   Integer consentVersion, Instant consentedAt, List<EventIn> events) {
     }
 
     private final VisitStore store;
@@ -100,8 +109,10 @@ public class VisitCollector {
             return ResponseEntity.badRequest().build();
         }
         if (in == null || in.visitor() == null || in.session() == null || in.pages() == null) return ResponseEntity.badRequest().build();
+        // The banner asks first; a visit without a yes is never stored, whatever sends it.
+        if (in.consentVersion() == null || in.consentedAt() == null) return ResponseEntity.badRequest().build();
         VisitStore.Hit hit = toHit(in, ip, request.getHeader(HttpHeaders.USER_AGENT), Instant.now());
-        if (hit.views().isEmpty()) return ResponseEntity.noContent().build();
+        if (hit.views().isEmpty() && hit.events().isEmpty()) return ResponseEntity.noContent().build();
         return accepted(queue.offer(() -> store.save(hit)));
     }
 
@@ -126,11 +137,14 @@ public class VisitCollector {
             return new VisitStore.View(p.id(), path, VisitRules.cleanTitle(p.title(), path), now.minusMillis(ago),
                     Math.clamp(p.active(), 0, ago), Math.clamp(p.scroll(), 0, 100));
         }).filter(Objects::nonNull).toList();
+        List<VisitStore.Event> events = in.events() == null ? List.of() : in.events().stream()
+                .filter(e -> e != null && e.id() != null && e.name() != null && EVENTS.contains(e.name())).limit(MAX_VIEWS)
+                .map(e -> new VisitStore.Event(e.id(), e.name(), now.minusMillis(Math.clamp(e.ago(), 0, day)))).toList();
         return new VisitStore.Hit(in.session(), in.visitor(), now, geo.find(ip), VisitRules.shortIp(ip),
                 VisitRules.device(userAgent, in.webdriver()), in.width() == null ? null : Math.clamp(in.width(), 0, 20000),
                 VisitRules.cut(in.language(), 20), VisitRules.cut(in.timezone(), 60),
                 VisitRules.source(in.referrer(), in.utmSource(), in.utmMedium()), VisitRules.cut(in.utmCampaign(), 100),
-                in.team(), views);
+                in.team(), new VisitStore.Consent(Math.clamp(in.consentVersion(), 0, 999), in.consentedAt()), views, events);
     }
 
     @Scheduled(fixedRate = 60_000)

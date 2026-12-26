@@ -646,3 +646,7 @@ Package `com.finmates.admin.analytics`: who visits finmates.com, from where, wha
   visitorId, team, bots). Periods are by the visit's start. Bots and team are left out unless asked for.
 - Tests: `VisitRulesTest`, `VisitCollectorTest`; the SQL in `AnalyticsReportsDbTest`, which only runs with `ANALYTICS_TEST_DB` set to an
   empty scratch Postgres (it empties the tables), so Jenkins skips it.
+- **Consent:** the frontend asks first (its CLAUDE.md, "Consent banner"). `VisitCollector` answers 400 to anything without `consentVersion` and
+  `consentedAt`; both are saved on the visit as proof.
+- **Events** (`analytics_event`): only `VisitCollector.EVENTS` (sign_up, wallet_connected, swap, strategy_created); no amounts or addresses. A new
+  one goes in that set and in the frontend's `EventName`. `GET /conversions?by=` counts visitors, not visits, and credits the first visit's source.

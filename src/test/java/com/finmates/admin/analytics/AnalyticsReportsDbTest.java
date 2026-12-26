@@ -35,7 +35,7 @@ class AnalyticsReportsDbTest {
         jdbc.execute("CREATE TABLE IF NOT EXISTS users (user_id BIGINT PRIMARY KEY, username TEXT, email TEXT, keycloak_id TEXT, deleted_at TIMESTAMPTZ)");
         store.createSchema();
         store.createSchema();
-        jdbc.execute("TRUNCATE analytics_session, analytics_page_view, users");
+        jdbc.execute("TRUNCATE analytics_session, analytics_page_view, analytics_event, users");
         jdbc.update("INSERT INTO users VALUES (7, 'anna', 'anna@example.com', 'kc-anna', NULL)");
 
         visit(UUID.randomUUID(), anna, now.minus(2, ChronoUnit.DAYS), BERLIN, "Mozilla/5.0 (Windows) Chrome/1", false, List.of(page("/", 4_000, 0)));
@@ -55,7 +55,8 @@ class AnalyticsReportsDbTest {
         long shift = ChronoUnit.SECONDS.between(at, now);
         var moved = shift < 60 ? views : views.stream().map(v -> new VisitStore.View(v.id(), v.path(), v.title(), at, v.activeMs(), v.scrollPct())).toList();
         store.save(new VisitStore.Hit(id, visitor, at, place, "203.0.113.0", VisitRules.device(ua, false), 1440, "en-US", "UTC",
-                VisitRules.source("https://www.google.com", null, null), null, team, moved));
+                VisitRules.source("https://www.google.com", null, null), null, team,
+                new VisitStore.Consent(1, at), moved, List.of()));
     }
 
     AnalyticsFilter filter() {
@@ -146,6 +147,34 @@ class AnalyticsReportsDbTest {
         var one = reports.visit(annaVisit);
         assertThat((List<?>) one.get("pages")).hasSize(3);
         assertThat(n(one.get("visitorVisits"))).isEqualTo(2);
+    }
+
+    void event(UUID session, UUID visitor, String name) {
+        store.save(new VisitStore.Hit(session, visitor, now, AUSTIN, null, VisitRules.device("Mozilla/5.0 Firefox/1", false), 1440, "en", "UTC",
+                VisitRules.source("https://t.co/x", null, null), null, false, new VisitStore.Consent(1, now), List.of(),
+                List.of(new VisitStore.Event(UUID.randomUUID(), name, now))));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void funnelCountsVisitorsAndNeedsEveryStep() {
+        UUID carl = UUID.randomUUID(), first = UUID.randomUUID(), later = UUID.randomUUID();
+        visit(first, carl, now.minus(1, ChronoUnit.DAYS), AUSTIN, "Mozilla/5.0 Firefox/1", false, List.of(page("/sign-up", 9_000, 0), page("/swap", 9_000, 0)));
+        event(later, carl, "sign_up");            // came back another way: still credited to the first visit's channel
+        event(later, carl, "wallet_connected");
+        event(later, carl, "swap");
+        event(later, carl, "swap");
+        event(annaVisit, anna, "wallet_connected");  // never opened the swap page
+        var out = reports.conversions(filter(), "channel");
+        var steps = (Map<String, Object>) out.get("steps");
+        assertThat(List.of(n(steps.get("visited")), n(steps.get("form")), n(steps.get("account")), n(steps.get("member")))).containsExactly(3L, 1L, 1L, 0L);
+        assertThat(List.of(n(steps.get("swapPage")), n(steps.get("wallet")), n(steps.get("swapped")))).containsExactly(1L, 1L, 1L);
+        var by = (List<Map<String, Object>>) out.get("by");
+        assertThat(by).hasSize(1);
+        assertThat(by.get(0).get("name")).isEqualTo("Search");
+        assertThat(n(by.get(0).get("wallets"))).isEqualTo(2);
+        assertThat(n(by.get(0).get("swaps"))).isEqualTo(1);
+        assertThat((List<?>) reports.visit(later).get("events")).hasSize(4);
     }
 
     @Test
