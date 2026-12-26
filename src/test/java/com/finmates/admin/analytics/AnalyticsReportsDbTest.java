@@ -195,4 +195,54 @@ class AnalyticsReportsDbTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analytics_session WHERE user_id IS NOT NULL", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analytics_page_view WHERE session_id = ?", Long.class, annaVisit)).isEqualTo(3);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retentionCountsPeopleByTheWeekTheyFirstCame() {
+        jdbc.execute("TRUNCATE analytics_session, analytics_page_view, analytics_event");
+        jdbc.update("INSERT INTO users VALUES (8, 'bob', 'bob@example.com', 'kc-bob', NULL)");
+        java.time.ZoneId tokyo = java.time.ZoneId.of("Asia/Tokyo");
+        LocalDate monday = LocalDate.now(tokyo).with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        // Half past midnight on Monday in Tokyo is still Sunday, the week before, in UTC.
+        Instant threeAgo = monday.minusWeeks(3).atTime(0, 30).atZone(tokyo).toInstant();
+        UUID annasPhone = UUID.randomUUID();
+        member(anna, threeAgo, BERLIN, "kc-anna");
+        member(annasPhone, threeAgo.plus(7, ChronoUnit.DAYS), AUSTIN, "kc-anna");
+        member(anna, threeAgo.plus(8, ChronoUnit.DAYS), BERLIN, "kc-anna");
+        member(bob, threeAgo.plus(1, ChronoUnit.DAYS), AUSTIN, "kc-bob");
+        member(bob, threeAgo.plus(14, ChronoUnit.DAYS), AUSTIN, "kc-bob");
+        visit(UUID.randomUUID(), UUID.randomUUID(), threeAgo, AUSTIN, "Mozilla/5.0 Firefox/1", false, List.of(page("/", 1_000, 0)));
+
+        AnalyticsFilter f = new AnalyticsFilter();
+        f.setTz("Asia/Tokyo");
+        var out = reports.retention(f, true, 12);
+        String first = monday.minusWeeks(3).toString();
+        assertThat((List<Map<String, Object>>) out.get("cohorts")).extracting(r -> r.get("first") + " +" + r.get("after") + " " + r.get("people"))
+                .containsExactly(first + " +0 2", first + " +1 1", first + " +2 1");
+        // Weeks before anyone was counted aren't listed; a quiet week is.
+        assertThat((List<Map<String, Object>>) out.get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new") + "/" + r.get("cameBack"))
+                .containsExactly("2/2/0", "1/0/1", "1/0/0", "0/0/0");
+
+        // Filters look at the first visit: Anna started in Berlin, her later visit from Austin still counts as hers.
+        f.setCountry("DE");
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12).get("cohorts")).extracting(r -> n(r.get("after"))).containsExactly(0L, 1L);
+        f.setCountry("US");
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12).get("cohorts")).extracting(r -> n(r.get("after"))).containsExactly(0L, 2L);
+
+        // Per browser: Anna's phone is someone new, and the guest counts.
+        f.setCountry(null);
+        assertThat((List<Map<String, Object>>) reports.retention(f, false, 12).get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new") + "/" + r.get("cameBack"))
+                .containsExactly("3/3/0", "2/1/1", "1/0/0", "0/0/0");
+
+        // A short window starts later but still knows who isn't new.
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 2).get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new")).containsExactly("1/0", "0/0");
+        jdbc.execute("TRUNCATE analytics_session, analytics_page_view, analytics_event");
+        assertThat((List<?>) reports.retention(f, true, 12).get("cohorts")).isEmpty();
+    }
+
+    void member(UUID visitor, Instant at, GeoLookup.Place place, String keycloakId) {
+        UUID id = UUID.randomUUID();
+        visit(id, visitor, at, place, "Mozilla/5.0 (Windows) Chrome/1", false, List.of(page("/", 1_000, 0)));
+        store.setMember(id, keycloakId, false);
+    }
 }

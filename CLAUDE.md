@@ -649,4 +649,5 @@ Package `com.finmates.admin.analytics`: who visits finmates.com, from where, wha
 - **Consent:** the frontend asks first (its CLAUDE.md, "Consent banner"). `VisitCollector` answers 400 to anything without `consentVersion` and
   `consentedAt`; both are saved on the visit as proof.
 - **Events** (`analytics_event`): only `VisitCollector.EVENTS` (sign_up, wallet_connected, swap, strategy_created); no amounts or addresses. A new
-  one goes in that set and in the frontend's `EventName`. `GET /conversions?by=` counts visitors, not visits, and credits the first visit's source.
+  one goes in that set and in the frontend's `EventName`. `GET /retention?people=members|all&weeks=12` ignores from/to/who; weeks start on Monday in `tz` and filters pick people by their FIRST visit, not by each
+  return. `GET /conversions?by=` counts visitors, not visits, and credits the first visit's source.

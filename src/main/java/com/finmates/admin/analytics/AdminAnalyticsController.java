@@ -74,6 +74,13 @@ public class AdminAnalyticsController {
         return reports.conversions(f, by);
     }
 
+    /** Who comes back, by week. people=members (one person across devices) or all (one per browser). Has its own window, so from/to are ignored. */
+    @GetMapping("/retention")
+    public Map<String, Object> retention(@ModelAttribute AnalyticsFilter f, @RequestParam(defaultValue = "members") String people,
+                                         @RequestParam(defaultValue = "12") int weeks) {
+        return reports.retention(f, !"all".equals(people), Math.clamp(weeks, 2, 52));
+    }
+
     @GetMapping("/visits")
     public Map<String, Object> visits(@ModelAttribute AnalyticsFilter f, @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "25") int size) {
@@ -157,9 +164,7 @@ class AnalyticsReports {
 
         MapSqlParameterSource p = new MapSqlParameterSource()
                 .addValue("start", utc(start)).addValue("end", utc(end)).addValue("tz", zone.getId());
-        StringBuilder w = new StringBuilder("TRUE");
-        if (!f.isBots()) w.append(" AND NOT s.bot");
-        if (!f.isTeam()) w.append(" AND NOT s.team");
+        StringBuilder w = new StringBuilder(counted(f));
         if ("member".equals(f.getWho())) w.append(" AND s.user_id IS NOT NULL");
         if ("guest".equals(f.getWho())) w.append(" AND s.user_id IS NULL");
         if ("??".equals(f.getCountry())) w.append(" AND s.country IS NULL");
@@ -181,6 +186,10 @@ class AnalyticsReports {
             p.addValue("q", f.getQ().trim().toLowerCase());
         }
         return new Scope(w.toString(), p, start, end, days <= 2);
+    }
+
+    private static String counted(AnalyticsFilter f) {
+        return "TRUE" + (f.isBots() ? "" : " AND NOT s.bot") + (f.isTeam() ? "" : " AND NOT s.team");
     }
 
     private static boolean set(String s) {
@@ -315,6 +324,36 @@ class AnalyticsReports {
                 SELECT name, COUNT(*) AS visitors, COUNT(*) FILTER (WHERE signed_up) AS accounts, COUNT(*) FILTER (WHERE wallet) AS wallets,
                        COUNT(*) FILTER (WHERE swapped) AS swaps, COUNT(*) FILTER (WHERE strategy) AS strategies
                 FROM w GROUP BY name ORDER BY visitors DESC, name LIMIT 100""", c.params()));
+    }
+
+    /**
+     * Weeks start on Monday in the caller's time zone. Filters pick people by their first visit: someone who came from Google
+     * and returns directly still counts as a Google visitor who came back.
+     */
+    Map<String, Object> retention(AnalyticsFilter f, boolean members, int weeks) {
+        f.setFrom(null);
+        f.setTo(null);
+        f.setWho(null);
+        Scope c = scope(f);
+        c.params().addValue("weeks", weeks);
+        String people = """
+                WITH v AS (SELECT %1$s AS person, s.started_at, s.id, date_trunc('week', s.started_at AT TIME ZONE :tz)::date AS week, (%3$s) AS picked
+                           FROM analytics_session s WHERE %1$s IS NOT NULL AND %2$s),
+                f AS (SELECT DISTINCT ON (person) person, week AS first, picked FROM v ORDER BY person, started_at, id),
+                a AS (SELECT DISTINCT person, v.week, f.first FROM v JOIN f USING (person) WHERE f.picked),
+                w AS (SELECT g::date AS week FROM generate_series(
+                        GREATEST((SELECT MIN(first) FROM f), date_trunc('week', NOW() AT TIME ZONE :tz)::date - 7 * (:weeks - 1)),
+                        date_trunc('week', NOW() AT TIME ZONE :tz), INTERVAL '7 days') g)
+                """.formatted(members ? "s.user_id" : "s.visitor_id", counted(f), c.where());
+        return Map.of(
+                "weeks", rows(people + """
+                        SELECT to_char(w.week, 'YYYY-MM-DD') AS week, COUNT(a.person) AS active, COUNT(*) FILTER (WHERE a.first = w.week) AS new,
+                               COUNT(b.person) AS "cameBack"
+                        FROM w LEFT JOIN a ON a.week = w.week LEFT JOIN a b ON b.person = a.person AND b.week = w.week - 7
+                        GROUP BY w.week ORDER BY w.week""", c.params()),
+                "cohorts", rows(people + """
+                        SELECT to_char(a.first, 'YYYY-MM-DD') AS first, (a.week - a.first) / 7 AS after, COUNT(*) AS people
+                        FROM a WHERE a.first >= (SELECT MIN(week) FROM w) GROUP BY 1, 2 ORDER BY 1, 2""", c.params()));
     }
 
     private static final String VISIT_COLUMNS = """
