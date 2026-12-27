@@ -151,6 +151,7 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/public/file-shares/*/unlock").permitAll()
                 // Analytics: finmates.com reports page visits; /me needs a signed-in member of any role.
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/public/visits").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/public/visits/rule").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/public/visits/me").authenticated()
                 .anyRequest().denyAll()
             )
@@ -226,7 +227,7 @@ public class SecurityConfig {
         source.registerCorsConfiguration("/public/file-shares/**", publicFiles);
         CorsConfiguration visits = new CorsConfiguration();
         visits.setAllowedOrigins(config.getAllowedOrigins());
-        visits.setAllowedMethods(List.of("POST", "OPTIONS"));
+        visits.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
         visits.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         visits.setAllowCredentials(true);   // navigator.sendBeacon always sends in credentials mode
         visits.setMaxAge(86400L);

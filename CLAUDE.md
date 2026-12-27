@@ -646,10 +646,12 @@ Package `com.finmates.admin.analytics`: who visits finmates.com, from where, wha
   visitorId, team, bots). Periods are by the visit's start. Bots and team are left out unless asked for.
 - Tests: `VisitRulesTest`, `VisitCollectorTest`; the SQL in `AnalyticsReportsDbTest`, which only runs with `ANALYTICS_TEST_DB` set to an
   empty scratch Postgres (it empties the tables), so Jenkins skips it.
-- **Consent:** the frontend asks first (its CLAUDE.md, "Consent banner"). `VisitCollector` answers 400 to anything without `consentVersion` and
-  `consentedAt`; both are saved on the visit as proof.
-- **Events** (`analytics_event`): only `VisitCollector.EVENTS` (sign_up, wallet_connected, swap, strategy_created, asked_help_chat, asked_my_agent); no amounts,
-  addresses or questions. A new
+- **Consent by region:** `GET /public/visits/rule` → `{ask, country}` from the IP address. `VisitRules.askFirst` holds the countries where the law asks for
+  a yes first; an unknown place, or no location file, means ask. `VisitCollector` answers 403 to a visit from there without `consentVersion` and
+  `consentedAt`. Elsewhere both columns stay null (counted by default). Changing the list also changes finmates-front's privacy policy.
+- `VisitRules.osVersion`: browsers freeze the system version in the user agent, so the page sends the client hint (Windows 13+ = Windows 11).
+- **Events** (`analytics_event`): only `VisitCollector.EVENTS` (sign_up, wallet_connected, swap, strategy_created, asked_help_chat, asked_my_agent, outbound, download, search, form_start); no amounts,
+  addresses or questions; `detail` holds only the other site's name, the file type or the (masked) page a form is on. A new
   one goes in that set and in the frontend's `EventName`. `GET /retention?people=members|all&weeks=12&asked=helpChat|myAgent` (asked = in the week they started) ignores from/to/who; weeks start on Monday in `tz` and filters pick people by their FIRST visit, not by each
   return. `GET /conversions?by=` counts visitors, not visits, and credits the first visit's source.
 

@@ -54,7 +54,7 @@ class AnalyticsReportsDbTest {
     void visit(UUID id, UUID visitor, Instant at, GeoLookup.Place place, String ua, boolean team, List<VisitStore.View> views) {
         long shift = ChronoUnit.SECONDS.between(at, now);
         var moved = shift < 60 ? views : views.stream().map(v -> new VisitStore.View(v.id(), v.path(), v.title(), at, v.activeMs(), v.scrollPct())).toList();
-        store.save(new VisitStore.Hit(id, visitor, at, place, "203.0.113.0", VisitRules.device(ua, false), 1440, "en-US", "UTC",
+        store.save(new VisitStore.Hit(id, visitor, at, place, "203.0.113.0", VisitRules.device(ua, false), 1440, 900, null, null, "en-US", "UTC",
                 VisitRules.source("https://www.google.com", null, null), null, team,
                 new VisitStore.Consent(1, at), moved, List.of()));
     }
@@ -150,9 +150,28 @@ class AnalyticsReportsDbTest {
     }
 
     void event(UUID session, UUID visitor, String name) {
-        store.save(new VisitStore.Hit(session, visitor, now, AUSTIN, null, VisitRules.device("Mozilla/5.0 Firefox/1", false), 1440, "en", "UTC",
-                VisitRules.source("https://t.co/x", null, null), null, false, new VisitStore.Consent(1, now), List.of(),
-                List.of(new VisitStore.Event(UUID.randomUUID(), name, now))));
+        event(session, visitor, name, null);
+    }
+
+    void event(UUID session, UUID visitor, String name, String detail) {
+        store.save(new VisitStore.Hit(session, visitor, now, AUSTIN, null, VisitRules.device("Mozilla/5.0 Firefox/1", false), 1440, 900, null, null, "en", "UTC",
+                VisitRules.source("https://t.co/x", null, null), null, false, null, List.of(),
+                List.of(new VisitStore.Event(UUID.randomUUID(), name, detail, now))));
+    }
+
+    @Test
+    void actionsLinksAndScreensAreRanked() {
+        event(annaVisit, anna, "outbound", "arbiscan.io");
+        event(annaVisit, anna, "outbound", "arbiscan.io");
+        UUID carl = UUID.randomUUID(), visit = UUID.randomUUID();
+        event(visit, carl, "outbound", "arbiscan.io");
+        event(visit, carl, "outbound", "x.com");
+        var b = reports.breakdown(filter());
+        assertThat(b.get("outbound")).extracting(r -> r.get("name") + " " + r.get("visitors")).containsExactly("arbiscan.io 2", "x.com 1");
+        assertThat(b.get("action")).extracting(r -> r.get("name")).containsExactly("outbound");
+        assertThat(b.get("screen")).extracting(r -> r.get("name")).containsExactly("1440 × 900");
+        assertThat(reports.visit(annaVisit)).containsEntry("agreed", true);
+        assertThat(reports.visit(visit)).as("counted by default, no consent on record").containsEntry("agreed", false);
     }
 
     @Test
