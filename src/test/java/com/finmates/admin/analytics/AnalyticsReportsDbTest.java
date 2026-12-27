@@ -173,7 +173,7 @@ class AnalyticsReportsDbTest {
         assertThat(List.of(n(steps.get("visited")), n(steps.get("form")), n(steps.get("account")), n(steps.get("member")))).containsExactly(3L, 1L, 1L, 0L);
         assertThat(List.of(n(steps.get("swapPage")), n(steps.get("wallet")), n(steps.get("swapped")))).containsExactly(1L, 1L, 1L);
         assertThat(List.of(n(steps.get("helpChat")), n(steps.get("helpChatAccount")), n(steps.get("helpChatSwapped")))).containsExactly(2L, 1L, 1L);
-        assertThat(List.of(n(steps.get("myAgent")), n(steps.get("myAgentSwapped")), n(steps.get("signedIn")))).containsExactly(1L, 0L, 1L);
+        assertThat(List.of(n(steps.get("myAgent")), n(steps.get("myAgentSwapped")), n(steps.get("signedIn")), n(steps.get("signedUpAll")), n(steps.get("swappedAll")))).containsExactly(1L, 0L, 1L, 1L, 1L);
         var by = (List<Map<String, Object>>) out.get("by");
         assertThat(by).hasSize(1);
         assertThat(n(by.get(0).get("helpChat"))).isEqualTo(2);

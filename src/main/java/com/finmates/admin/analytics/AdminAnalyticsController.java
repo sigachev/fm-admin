@@ -329,7 +329,8 @@ class AnalyticsReports {
                        COUNT(*) FILTER (WHERE swap_page AND wallet AND swapped) AS swapped,
                        COUNT(*) FILTER (WHERE help_chat) AS "helpChat", COUNT(*) FILTER (WHERE help_chat AND signed_up) AS "helpChatAccount",
                        COUNT(*) FILTER (WHERE help_chat AND swapped) AS "helpChatSwapped", COUNT(*) FILTER (WHERE my_agent) AS "myAgent",
-                       COUNT(*) FILTER (WHERE my_agent AND swapped) AS "myAgentSwapped", COUNT(*) FILTER (WHERE signed_in) AS "signedIn"
+                       COUNT(*) FILTER (WHERE my_agent AND swapped) AS "myAgentSwapped", COUNT(*) FILTER (WHERE signed_in) AS "signedIn",
+                       COUNT(*) FILTER (WHERE signed_up) AS "signedUpAll", COUNT(*) FILTER (WHERE swapped) AS "swappedAll"
                 FROM w""", c.params()).get(0);
         return Map.of("steps", n, "by", rows(people + """
                 SELECT name, COUNT(*) AS visitors, COUNT(*) FILTER (WHERE signed_up) AS accounts, COUNT(*) FILTER (WHERE wallet) AS wallets,
