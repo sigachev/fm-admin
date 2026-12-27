@@ -77,8 +77,13 @@ public class AdminAnalyticsController {
     /** Who comes back, by week. people=members (one person across devices) or all (one per browser). Has its own window, so from/to are ignored. */
     @GetMapping("/retention")
     public Map<String, Object> retention(@ModelAttribute AnalyticsFilter f, @RequestParam(defaultValue = "members") String people,
-                                         @RequestParam(defaultValue = "12") int weeks) {
-        return reports.retention(f, !"all".equals(people), Math.clamp(weeks, 2, 52));
+                                         @RequestParam(defaultValue = "12") int weeks, @RequestParam(required = false) String asked) {
+        String event = asked == null || asked.isBlank() ? null : switch (asked) {
+            case "helpChat" -> "asked_help_chat";
+            case "myAgent" -> "asked_my_agent";
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown asked");
+        };
+        return reports.retention(f, !"all".equals(people), Math.clamp(weeks, 2, 52), event);
     }
 
     @GetMapping("/visits")
@@ -306,45 +311,56 @@ class AnalyticsReports {
                 , p AS (SELECT s.visitor_id, BOOL_OR(v.path IN ('/sign-up', '/sign-in')) AS form, BOOL_OR(v.path = '/swap') AS swap_page
                         FROM analytics_page_view v JOIN s ON s.id = v.session_id GROUP BY 1),
                 e AS (SELECT s.visitor_id, BOOL_OR(e.name = 'sign_up') AS signed_up, BOOL_OR(e.name = 'wallet_connected') AS wallet,
-                             BOOL_OR(e.name = 'swap') AS swapped, BOOL_OR(e.name = 'strategy_created') AS strategy
+                             BOOL_OR(e.name = 'swap') AS swapped, BOOL_OR(e.name = 'strategy_created') AS strategy,
+                             BOOL_OR(e.name = 'asked_help_chat') AS help_chat, BOOL_OR(e.name = 'asked_my_agent') AS my_agent
                       FROM analytics_event e JOIN s ON s.id = e.session_id GROUP BY 1),
                 g AS (SELECT visitor_id, (ARRAY_AGG(%s ORDER BY started_at, id))[1] AS name, BOOL_OR(user_id IS NOT NULL) AS signed_in
                       FROM s GROUP BY 1),
                 w AS (SELECT g.*, COALESCE(p.form, FALSE) AS form, COALESCE(p.swap_page, FALSE) AS swap_page,
                              COALESCE(e.signed_up, FALSE) AS signed_up, COALESCE(e.wallet, FALSE) AS wallet,
-                             COALESCE(e.swapped, FALSE) AS swapped, COALESCE(e.strategy, FALSE) AS strategy
+                             COALESCE(e.swapped, FALSE) AS swapped, COALESCE(e.strategy, FALSE) AS strategy,
+                             COALESCE(e.help_chat, FALSE) AS help_chat, COALESCE(e.my_agent, FALSE) AS my_agent
                       FROM g LEFT JOIN p USING (visitor_id) LEFT JOIN e USING (visitor_id))
                 """.formatted(by);
         Map<String, Object> n = rows(people + """
                 SELECT COUNT(*) AS visited, COUNT(*) FILTER (WHERE form) AS form, COUNT(*) FILTER (WHERE form AND signed_up) AS account,
                        COUNT(*) FILTER (WHERE form AND signed_up AND signed_in) AS member,
                        COUNT(*) FILTER (WHERE swap_page) AS "swapPage", COUNT(*) FILTER (WHERE swap_page AND wallet) AS wallet,
-                       COUNT(*) FILTER (WHERE swap_page AND wallet AND swapped) AS swapped FROM w""", c.params()).get(0);
+                       COUNT(*) FILTER (WHERE swap_page AND wallet AND swapped) AS swapped,
+                       COUNT(*) FILTER (WHERE help_chat) AS "helpChat", COUNT(*) FILTER (WHERE help_chat AND signed_up) AS "helpChatAccount",
+                       COUNT(*) FILTER (WHERE help_chat AND swapped) AS "helpChatSwapped", COUNT(*) FILTER (WHERE my_agent) AS "myAgent",
+                       COUNT(*) FILTER (WHERE my_agent AND swapped) AS "myAgentSwapped", COUNT(*) FILTER (WHERE signed_in) AS "signedIn",
+                       COUNT(*) FILTER (WHERE signed_up) AS "signedUpAll", COUNT(*) FILTER (WHERE swapped) AS "swappedAll"
+                FROM w""", c.params()).get(0);
         return Map.of("steps", n, "by", rows(people + """
                 SELECT name, COUNT(*) AS visitors, COUNT(*) FILTER (WHERE signed_up) AS accounts, COUNT(*) FILTER (WHERE wallet) AS wallets,
-                       COUNT(*) FILTER (WHERE swapped) AS swaps, COUNT(*) FILTER (WHERE strategy) AS strategies
+                       COUNT(*) FILTER (WHERE swapped) AS swaps, COUNT(*) FILTER (WHERE strategy) AS strategies,
+                       COUNT(*) FILTER (WHERE help_chat) AS "helpChat", COUNT(*) FILTER (WHERE my_agent) AS "myAgent"
                 FROM w GROUP BY name ORDER BY visitors DESC, name LIMIT 100""", c.params()));
     }
 
     /**
      * Weeks start on Monday in the caller's time zone. Filters pick people by their first visit: someone who came from Google
-     * and returns directly still counts as a Google visitor who came back.
+     * and returns directly still counts as a Google visitor who came back. {@code asked}: only people with that event in the week
+     * they started; asking later would already mean they came back.
      */
-    Map<String, Object> retention(AnalyticsFilter f, boolean members, int weeks) {
+    Map<String, Object> retention(AnalyticsFilter f, boolean members, int weeks, String asked) {
         f.setFrom(null);
         f.setTo(null);
         f.setWho(null);
         Scope c = scope(f);
-        c.params().addValue("weeks", weeks);
+        c.params().addValue("weeks", weeks).addValue("asked", asked);
         String people = """
                 WITH v AS (SELECT %1$s AS person, s.started_at, s.id, date_trunc('week', s.started_at AT TIME ZONE :tz)::date AS week, (%3$s) AS picked
                            FROM analytics_session s WHERE %1$s IS NOT NULL AND %2$s),
                 f AS (SELECT DISTINCT ON (person) person, week AS first, picked FROM v ORDER BY person, started_at, id),
-                a AS (SELECT DISTINCT person, v.week, f.first FROM v JOIN f USING (person) WHERE f.picked),
+                a AS (SELECT DISTINCT person, v.week, f.first FROM v JOIN f USING (person) WHERE f.picked %4$s),
                 w AS (SELECT g::date AS week FROM generate_series(
                         GREATEST((SELECT MIN(first) FROM f), date_trunc('week', NOW() AT TIME ZONE :tz)::date - 7 * (:weeks - 1)),
                         date_trunc('week', NOW() AT TIME ZONE :tz), INTERVAL '7 days') g)
-                """.formatted(members ? "s.user_id" : "s.visitor_id", counted(f), c.where());
+                """.formatted(members ? "s.user_id" : "s.visitor_id", counted(f), c.where(), asked == null ? "" : """
+                         AND EXISTS (SELECT 1 FROM v x JOIN analytics_event e ON e.session_id = x.id
+                                      WHERE x.person = f.person AND x.week = f.first AND e.name = :asked)""");
         return Map.of(
                 "weeks", rows(people + """
                         SELECT to_char(w.week, 'YYYY-MM-DD') AS week, COUNT(a.person) AS active, COUNT(*) FILTER (WHERE a.first = w.week) AS new,
