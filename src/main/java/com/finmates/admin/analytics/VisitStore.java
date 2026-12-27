@@ -26,7 +26,7 @@ public class VisitStore {
     }
 
     public record Hit(UUID sessionId, UUID visitorId, Instant at, GeoLookup.Place place, String ip, VisitRules.Device device,
-                      Integer screenWidth, Integer screenHeight, String language, String timezone, VisitRules.Source source, String campaign,
+                      Integer screenWidth, Integer screenHeight, String osVersion, String model, String language, String timezone, VisitRules.Source source, String campaign,
                       boolean team, Consent consent, List<View> views, List<Event> events) {
     }
 
@@ -77,6 +77,8 @@ public class VisitStore {
             ALTER TABLE analytics_session ALTER COLUMN consented_at DROP NOT NULL;
             ALTER TABLE analytics_session ADD COLUMN IF NOT EXISTS screen_height INT;
             ALTER TABLE analytics_session ADD COLUMN IF NOT EXISTS browser_version VARCHAR(10);
+            ALTER TABLE analytics_session ADD COLUMN IF NOT EXISTS os_version VARCHAR(10);
+            ALTER TABLE analytics_session ADD COLUMN IF NOT EXISTS device_model VARCHAR(60);
             ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS detail VARCHAR(100);
             CREATE INDEX IF NOT EXISTS idx_analytics_event_session ON analytics_event (session_id);
             CREATE INDEX IF NOT EXISTS idx_analytics_session_started ON analytics_session (started_at);
@@ -106,9 +108,9 @@ public class VisitStore {
         jdbc.update("""
                 INSERT INTO analytics_session AS s (id, visitor_id, started_at, last_seen_at, new_visitor, country, region, city,
                     lat, lon, ip_short, device, browser, os, screen_width, language, timezone, source, channel, campaign, bot, team,
-                    consent_version, consented_at, screen_height, browser_version)
+                    consent_version, consented_at, screen_height, browser_version, os_version, device_model)
                 VALUES (?, ?, ?, ?, NOT EXISTS (SELECT 1 FROM analytics_session o WHERE o.visitor_id = ? AND o.id <> ?),
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (id) DO UPDATE SET
                     last_seen_at = GREATEST(s.last_seen_at, EXCLUDED.last_seen_at),
                     started_at = LEAST(s.started_at, EXCLUDED.started_at),
@@ -117,7 +119,9 @@ public class VisitStore {
                     city = CASE WHEN s.country IS NULL THEN EXCLUDED.city ELSE s.city END,
                     lat = CASE WHEN s.country IS NULL THEN EXCLUDED.lat ELSE s.lat END,
                     lon = CASE WHEN s.country IS NULL THEN EXCLUDED.lon ELSE s.lon END,
-                    team = s.team OR EXCLUDED.team
+                    team = s.team OR EXCLUDED.team,
+                    os_version = COALESCE(EXCLUDED.os_version, s.os_version),
+                    device_model = COALESCE(s.device_model, EXCLUDED.device_model)
                 WHERE s.visitor_id = EXCLUDED.visitor_id
                 """,
                 h.sessionId(), h.visitorId(), Timestamp.from(start), Timestamp.from(h.at()), h.visitorId(), h.sessionId(),
@@ -125,7 +129,7 @@ public class VisitStore {
                 h.device().type(), h.device().browser(), h.device().os(), h.screenWidth(), h.language(), h.timezone(),
                 h.source().source(), h.source().channel(), h.campaign(), h.device().bot(), h.team(),
                 h.consent() == null ? null : h.consent().version(), h.consent() == null ? null : Timestamp.from(h.consent().at()),
-                h.screenHeight(), h.device().version());
+                h.screenHeight(), h.device().version(), h.osVersion(), h.model());
         jdbc.batchUpdate("""
                 INSERT INTO analytics_page_view AS v (id, session_id, path, title, started_at, active_ms, scroll_pct)
                 SELECT ?, s.id, ?, ?, ?, ?, ? FROM analytics_session s WHERE s.id = ? AND s.visitor_id = ?

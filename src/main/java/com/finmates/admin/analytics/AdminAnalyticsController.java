@@ -302,11 +302,15 @@ class AnalyticsReports {
                         default -> by;
                     }), c.params()));
         }
-        for (String by : List.of("name", "detail")) {
-            out.put("name".equals(by) ? "action" : "outbound", rows(with(c) + """
+        for (String by : List.of("action", "outbound", "form")) {
+            out.put(by, rows(with(c) + """
                     SELECT e.%1$s AS name, COUNT(DISTINCT s.visitor_id) AS visitors, COUNT(DISTINCT s.id) AS visits, NULL AS "avgActiveMs"
                     FROM analytics_event e JOIN s ON s.id = e.session_id WHERE %2$s GROUP BY 1 ORDER BY visitors DESC, visits DESC, 1 LIMIT 50
-                    """.formatted(by, "name".equals(by) ? "TRUE" : "e.name = 'outbound' AND e.detail IS NOT NULL"), c.params()));
+                    """.formatted("action".equals(by) ? "name" : "detail", switch (by) {
+                        case "action" -> "TRUE";
+                        case "outbound" -> "e.name = 'outbound' AND e.detail IS NOT NULL";
+                        default -> "e.name = 'form_start' AND e.detail IS NOT NULL";
+                    }), c.params()));
         }
         return out;
     }
@@ -386,7 +390,7 @@ class AnalyticsReports {
             t.id, t.visitor_id AS "visitorId", t.user_id AS "userId", u.username, t.new_visitor AS "newVisitor",
             t.started_at AS "startedAt", t.last_seen_at AS "lastSeenAt", (t.last_seen_at > NOW() - INTERVAL '5 minutes') AS online,
             t.country, t.region, t.city, t.ip_short AS ip, t.device, t.browser, t.os, t.screen_width AS "screenWidth", t.language,
-            t.screen_height AS "screenHeight", t.browser_version AS "browserVersion", (t.consented_at IS NOT NULL) AS agreed,
+            t.screen_height AS "screenHeight", t.browser_version AS "browserVersion", t.os_version AS "osVersion", t.device_model AS model, (t.consented_at IS NOT NULL) AS agreed,
             t.timezone, t.source, t.channel, t.campaign, t.bot, t.team, t.views, t.active_ms AS "activeMs",
             (SELECT path FROM analytics_page_view v WHERE v.session_id = t.id ORDER BY v.started_at, v.id LIMIT 1) AS entry,
             (SELECT path FROM analytics_page_view v WHERE v.session_id = t.id ORDER BY v.started_at DESC, v.id DESC LIMIT 1) AS exit

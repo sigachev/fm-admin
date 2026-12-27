@@ -85,4 +85,11 @@ class VisitRulesTest {
     void asksOnlyWhereAYesIsNeeded(String country, String region, boolean ask) {
         assertThat(VisitRules.askFirst(new GeoLookup.Place(country, region, null, null, null))).isEqualTo(ask);
     }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {"-, Windows, 15.0.0, 11", "-, Windows, 10.0.0, 10", "-, macOS, 26.1.0, 26", "-, Android, <b>, -",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X), iOS, -, 19", "Mozilla/5.0 (Android 15; Mobile) Firefox/140, Android, -, 15"})
+    void readsTheSystemVersion(String ua, String os, String given, String version) {
+        assertThat(VisitRules.osVersion(ua, os, given)).isEqualTo(version);
+    }
 }

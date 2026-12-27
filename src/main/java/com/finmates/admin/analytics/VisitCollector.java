@@ -55,14 +55,14 @@ public class VisitCollector {
     record EventIn(UUID id, String name, long ago, String detail) {
     }
 
-    /** The steps the funnels count, and links to other sites and files. Anything else is ignored. */
+    /** The steps the funnels count, and links to other sites and files, searches and forms. Anything else is ignored. */
     static final Set<String> EVENTS = Set.of("sign_up", "wallet_connected", "swap", "strategy_created", "asked_help_chat", "asked_my_agent",
-            "outbound", "download");
+            "outbound", "download", "search", "form_start");
 
     /** ago / active are milliseconds, counted in the browser, so its clock doesn't matter. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     record VisitIn(UUID visitor, UUID session, List<PageIn> pages, String referrer, String utmSource, String utmMedium,
-                   String utmCampaign, String timezone, String language, Integer width, Integer height, boolean team, boolean webdriver,
+                   String utmCampaign, String timezone, String language, Integer width, Integer height, String osVersion, String model, boolean team, boolean webdriver,
                    Integer consentVersion, Instant consentedAt, List<EventIn> events) {
     }
 
@@ -155,19 +155,22 @@ public class VisitCollector {
         List<VisitStore.Event> events = in.events() == null ? List.of() : in.events().stream()
                 .filter(e -> e != null && e.id() != null && e.name() != null && EVENTS.contains(e.name())).limit(MAX_VIEWS)
                 .map(e -> new VisitStore.Event(e.id(), e.name(), detail(e), now.minusMillis(Math.clamp(e.ago(), 0, day)))).toList();
+        VisitRules.Device device = VisitRules.device(userAgent, in.webdriver());
         return new VisitStore.Hit(in.session(), in.visitor(), now, place, VisitRules.shortIp(ip),
-                VisitRules.device(userAgent, in.webdriver()), in.width() == null ? null : Math.clamp(in.width(), 0, 20000),
+                device, in.width() == null ? null : Math.clamp(in.width(), 0, 20000),
                 in.height() == null ? null : Math.clamp(in.height(), 0, 20000),
+                VisitRules.osVersion(userAgent, device.os(), in.osVersion()), VisitRules.cut(in.model(), 60),
                 VisitRules.cut(in.language(), 20), VisitRules.cut(in.timezone(), 60),
                 VisitRules.source(in.referrer(), in.utmSource(), in.utmMedium()), VisitRules.cut(in.utmCampaign(), 100),
                 in.team(), in.consentVersion() == null || in.consentedAt() == null ? null
                 : new VisitStore.Consent(Math.clamp(in.consentVersion(), 0, 999), in.consentedAt()), views, events);
     }
 
-    /** The site a link went to, or a file's type. Never a whole address: it can hold something private. */
+    /** The site a link went to, or a file's type, or the page a form is on. Never a whole address: it can hold something private. */
     private static String detail(EventIn e) {
         return switch (e.name()) {
             case "outbound" -> VisitRules.host(e.detail());
+            case "form_start" -> VisitRules.cut(VisitRules.cleanPath(e.detail()), 100);
             case "download" -> e.detail() != null && e.detail().matches("[a-z0-9]{1,8}") ? e.detail() : null;
             default -> null;
         };

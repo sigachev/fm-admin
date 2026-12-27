@@ -117,11 +117,13 @@ class VisitCollectorTest {
         when(geo.find(any())).thenReturn(GeoLookup.Place.UNKNOWN);
         String events = "[],\"events\":[{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"sign_up\",\"ago\":5},{\"id\":\""
                 + UUID.randomUUID() + "\",\"name\":\"<script>\",\"ago\":5},{\"id\":\"" + UUID.randomUUID()
-                + "\",\"name\":\"outbound\",\"ago\":5,\"detail\":\"https://arbiscan.io/address/0xabc\"}]";
+                + "\",\"name\":\"outbound\",\"ago\":5,\"detail\":\"https://arbiscan.io/address/0xabc\"},{\"id\":\""
+                + UUID.randomUUID() + "\",\"name\":\"form_start\",\"ago\":5,\"detail\":\"/messages/anna?x=1\"}]";
         mvc.perform(visit("203.0.113.10", events)).andExpect(status().isNoContent());
         ArgumentCaptor<VisitStore.Hit> hit = ArgumentCaptor.forClass(VisitStore.Hit.class);
         verify(store, timeout(3000)).save(hit.capture());
-        assertThat(hit.getValue().events()).extracting(VisitStore.Event::name).containsExactly("sign_up", "outbound");
+        assertThat(hit.getValue().events()).extracting(VisitStore.Event::name).containsExactly("sign_up", "outbound", "form_start");
+        assertThat(hit.getValue().events().get(2).detail()).as("private pages stay masked").isEqualTo("/messages");
         assertThat(hit.getValue().events().get(1).detail()).as("only the site, never the address").isEqualTo("arbiscan.io");
         assertThat(hit.getValue().consent().at()).isEqualTo("2026-12-26T10:00:00Z");
     }

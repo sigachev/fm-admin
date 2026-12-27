@@ -116,6 +116,19 @@ final class VisitRules {
         return new Device(type, browser, version.find() ? version.group(1) : null, os, webdriver || BOT.matcher(ua).find());
     }
 
+    private static final Pattern OS_VERSION = Pattern.compile("(?:iPhone OS|CPU OS|Android) (\\d{1,3})");
+
+    /** Main version of the system. From the browser's own answer (given: "15.0.0") or, on iPhone and Firefox, the user agent. */
+    static String osVersion(String ua, String os, String given) {
+        if (given != null && given.matches("\\d{1,3}(\\.\\d+)*")) {
+            int major = Integer.parseInt(given.split("\\.")[0]);
+            // Windows 11 answers 13 and up, Windows 10 answers 1 to 10.
+            return "Windows".equals(os) ? (major >= 13 ? "11" : major >= 1 ? "10" : null) : String.valueOf(major);
+        }
+        var found = OS_VERSION.matcher(ua == null ? "" : ua);
+        return found.find() ? found.group(1) : null;
+    }
+
     private static final Pattern SEARCH = Pattern.compile("(^|\\.)(google|bing|duckduckgo|yahoo|yandex|baidu|ecosia|brave|startpage|qwant)\\.");
     private static final Pattern AI = Pattern.compile("(^|\\.)(chatgpt\\.com|openai\\.com|claude\\.ai|perplexity\\.ai|gemini\\.google\\.com|copilot\\.microsoft\\.com)$");
     private static final Pattern SOCIAL = Pattern.compile("(^|\\.)(t\\.co|x\\.com|twitter\\.com|facebook\\.com|instagram\\.com|linkedin\\.com|lnkd\\.in|"
