@@ -30,6 +30,8 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.never;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {VisitCollector.class, AdminAnalyticsController.class})
@@ -76,22 +78,51 @@ class VisitCollectorTest {
         assertThat(Duration.between(v.startedAt(), Instant.now())).isBetween(Duration.ofSeconds(20), Duration.ofSeconds(25));
     }
 
+    private static GeoLookup.Place in(String country, String region) {
+        return new GeoLookup.Place(country, region, null, null, null);
+    }
+
+    private static MockHttpServletRequestBuilder noConsent(String ip) {
+        return post("/public/visits").header("Origin", "https://finmates.com").header("X-Real-IP", ip).header("User-Agent", "Firefox/140.0")
+                .content("{\"visitor\":\"" + UUID.randomUUID() + "\",\"session\":\"" + SESSION + "\",\"pages\":" + page("/", 0, 0) + "}");
+    }
+
     @Test
-    void storesNothingWithoutConsent() throws Exception {
-        mvc.perform(post("/public/visits").header("Origin", "https://finmates.com").content("{\"visitor\":\"" + UUID.randomUUID()
-                + "\",\"session\":\"" + SESSION + "\",\"pages\":" + page("/", 0, 0) + "}")).andExpect(status().isBadRequest());
+    void withoutAYesOnlyWhereTheLawAllowsIt() throws Exception {
+        when(geo.find("192.0.2.1")).thenReturn(in("DE", "Berlin"));
+        when(geo.find("192.0.2.2")).thenReturn(GeoLookup.Place.UNKNOWN);
+        when(geo.find("192.0.2.3")).thenReturn(in("US", "Texas"));
+        mvc.perform(noConsent("192.0.2.1")).andExpect(status().isForbidden());
+        mvc.perform(noConsent("192.0.2.2")).andExpect(status().isForbidden());
         verify(store, after(300).never()).save(any());
+        mvc.perform(noConsent("192.0.2.3")).andExpect(status().isNoContent());
+        ArgumentCaptor<VisitStore.Hit> hit = ArgumentCaptor.forClass(VisitStore.Hit.class);
+        verify(store, timeout(3000)).save(hit.capture());
+        assertThat(hit.getValue().consent()).isNull();
+    }
+
+    @Test
+    void tellsTheBrowserWhetherToAsk() throws Exception {
+        when(geo.find("192.0.2.1")).thenReturn(in("FR", null));
+        when(geo.find("192.0.2.3")).thenReturn(in("US", "Texas"));
+        mvc.perform(get("/public/visits/rule").header("Origin", "https://finmates.com").header("X-Real-IP", "192.0.2.1"))
+                .andExpect(jsonPath("$.ask").value(true)).andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get("/public/visits/rule").header("Origin", "https://finmates.com").header("X-Real-IP", "192.0.2.3"))
+                .andExpect(jsonPath("$.ask").value(false)).andExpect(jsonPath("$.country").value("US"));
+        mvc.perform(get("/public/visits/rule").header("X-Real-IP", "192.0.2.9")).andExpect(jsonPath("$.ask").value(true));
     }
 
     @Test
     void keepsOnlyKnownEvents() throws Exception {
         when(geo.find(any())).thenReturn(GeoLookup.Place.UNKNOWN);
         String events = "[],\"events\":[{\"id\":\"" + UUID.randomUUID() + "\",\"name\":\"sign_up\",\"ago\":5},{\"id\":\""
-                + UUID.randomUUID() + "\",\"name\":\"<script>\",\"ago\":5}]";
+                + UUID.randomUUID() + "\",\"name\":\"<script>\",\"ago\":5},{\"id\":\"" + UUID.randomUUID()
+                + "\",\"name\":\"outbound\",\"ago\":5,\"detail\":\"https://arbiscan.io/address/0xabc\"}]";
         mvc.perform(visit("203.0.113.10", events)).andExpect(status().isNoContent());
         ArgumentCaptor<VisitStore.Hit> hit = ArgumentCaptor.forClass(VisitStore.Hit.class);
         verify(store, timeout(3000)).save(hit.capture());
-        assertThat(hit.getValue().events()).extracting(VisitStore.Event::name).containsExactly("sign_up");
+        assertThat(hit.getValue().events()).extracting(VisitStore.Event::name).containsExactly("sign_up", "outbound");
+        assertThat(hit.getValue().events().get(1).detail()).as("only the site, never the address").isEqualTo("arbiscan.io");
         assertThat(hit.getValue().consent().at()).isEqualTo("2026-12-26T10:00:00Z");
     }
 

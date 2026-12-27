@@ -9,13 +9,29 @@ import java.util.regex.Pattern;
 /** What is kept from a visit: clean page addresses, shortened IPs, browser names and traffic sources. */
 final class VisitRules {
 
-    record Device(String type, String browser, String os, boolean bot) {
+    record Device(String type, String browser, String version, String os, boolean bot) {
     }
 
     record Source(String source, String channel) {
     }
 
     private VisitRules() {
+    }
+
+    /**
+     * Places where counting visits needs a yes first: EU/EEA with its territories, UK, Switzerland, and others whose law
+     * asks for prior consent or where the sources disagree. Canada: only Quebec. Reviewed 2026-12-26; laws change.
+     */
+    private static final Set<String> ASK_FIRST = Set.of((
+            "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO "
+            + "AX GF GP MQ RE YT MF GB GI GG JE IM CH "
+            + "BR CN CO IN KR NG SA TH TR VN ZA").split(" "));
+
+    /** Also true when the place is unknown: better one question too many than counting someone we had to ask. */
+    static boolean askFirst(GeoLookup.Place p) {
+        if (p == null || p.country() == null) return true;
+        if (p.country().equals("CA")) return p.region() == null || p.region().matches("(?i)qu[eé]bec.*");
+        return ASK_FIRST.contains(p.country());
     }
 
     // Addresses that hold a secret or something private: only the kind of page is kept.
@@ -75,8 +91,12 @@ final class VisitRules {
             + "phantomjs|puppeteer|playwright|selenium|python|curl|wget|okhttp|java/|go-http|facebookexternalhit|preview|"
             + "monitor|scan", Pattern.CASE_INSENSITIVE);
 
+    // In this order: Edge, Opera and others also say "Chrome", and Safari's version sits behind "Version".
+    private static final Pattern VERSION = Pattern.compile("^(?:.*(?:Edg|EdgA|EdgiOS|OPR|OPT|SamsungBrowser|YaBrowser)/|"
+            + "(?!.*(?:Edg|EdgA|EdgiOS|OPR|OPT|SamsungBrowser|YaBrowser)/).*(?:Firefox|FxiOS|Chrome|CriOS|Version)/)(\\d{1,4})");
+
     static Device device(String ua, boolean webdriver) {
-        if (ua == null || ua.isBlank()) return new Device("desktop", "Unknown", "Unknown", true);
+        if (ua == null || ua.isBlank()) return new Device("desktop", "Unknown", null, "Unknown", true);
         String type = ua.matches("(?i).*(ipad|tablet).*") || (ua.contains("Android") && !ua.contains("Mobile")) ? "tablet"
                 : ua.matches("(?i).*(mobi|iphone|ipod|android).*") ? "mobile" : "desktop";
         String browser = ua.matches(".*(Edg|EdgA|EdgiOS)/.*") ? "Edge"
@@ -92,7 +112,8 @@ final class VisitRules {
                 : ua.contains("CrOS") ? "ChromeOS"
                 : ua.contains("Mac OS X") ? "macOS"
                 : ua.contains("Linux") ? "Linux" : "Other";
-        return new Device(type, browser, os, webdriver || BOT.matcher(ua).find());
+        var version = VERSION.matcher(ua);
+        return new Device(type, browser, version.find() ? version.group(1) : null, os, webdriver || BOT.matcher(ua).find());
     }
 
     private static final Pattern SEARCH = Pattern.compile("(^|\\.)(google|bing|duckduckgo|yahoo|yandex|baidu|ecosia|brave|startpage|qwant)\\.");

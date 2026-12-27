@@ -292,11 +292,21 @@ class AnalyticsReports {
     Map<String, List<Map<String, Object>>> breakdown(AnalyticsFilter f) {
         Scope c = scope(f);
         Map<String, List<Map<String, Object>>> out = new LinkedHashMap<>();
-        for (String by : List.of("channel", "source", "campaign", "device", "browser", "os", "language")) {
+        for (String by : List.of("channel", "source", "campaign", "device", "browser", "os", "language", "screen")) {
             out.put(by, rows(with(c) + """
                     SELECT %1$s AS name, COUNT(DISTINCT visitor_id) AS visitors, COUNT(*) AS visits, ROUND(AVG(active_ms)) AS "avgActiveMs"
                     FROM t WHERE %1$s IS NOT NULL GROUP BY 1 ORDER BY visitors DESC, visits DESC, 1 LIMIT 50
-                    """.formatted("language".equals(by) ? "lower(split_part(language, '-', 1))" : by), c.params()));
+                    """.formatted(switch (by) {
+                        case "language" -> "lower(split_part(language, '-', 1))";
+                        case "screen" -> "(screen_width || ' × ' || screen_height)";
+                        default -> by;
+                    }), c.params()));
+        }
+        for (String by : List.of("name", "detail")) {
+            out.put("name".equals(by) ? "action" : "outbound", rows(with(c) + """
+                    SELECT e.%1$s AS name, COUNT(DISTINCT s.visitor_id) AS visitors, COUNT(DISTINCT s.id) AS visits, NULL AS "avgActiveMs"
+                    FROM analytics_event e JOIN s ON s.id = e.session_id WHERE %2$s GROUP BY 1 ORDER BY visitors DESC, visits DESC, 1 LIMIT 50
+                    """.formatted(by, "name".equals(by) ? "TRUE" : "e.name = 'outbound' AND e.detail IS NOT NULL"), c.params()));
         }
         return out;
     }
@@ -376,6 +386,7 @@ class AnalyticsReports {
             t.id, t.visitor_id AS "visitorId", t.user_id AS "userId", u.username, t.new_visitor AS "newVisitor",
             t.started_at AS "startedAt", t.last_seen_at AS "lastSeenAt", (t.last_seen_at > NOW() - INTERVAL '5 minutes') AS online,
             t.country, t.region, t.city, t.ip_short AS ip, t.device, t.browser, t.os, t.screen_width AS "screenWidth", t.language,
+            t.screen_height AS "screenHeight", t.browser_version AS "browserVersion", (t.consented_at IS NOT NULL) AS agreed,
             t.timezone, t.source, t.channel, t.campaign, t.bot, t.team, t.views, t.active_ms AS "activeMs",
             (SELECT path FROM analytics_page_view v WHERE v.session_id = t.id ORDER BY v.started_at, v.id LIMIT 1) AS entry,
             (SELECT path FROM analytics_page_view v WHERE v.session_id = t.id ORDER BY v.started_at DESC, v.id DESC LIMIT 1) AS exit
@@ -403,7 +414,7 @@ class AnalyticsReports {
         out.put("pages", rows("""
                 SELECT id, path, title, started_at AS "startedAt", active_ms AS "activeMs", scroll_pct AS scroll
                 FROM analytics_page_view WHERE session_id = :id ORDER BY started_at, id LIMIT 500""", p));
-        out.put("events", rows("SELECT id, name, at FROM analytics_event WHERE session_id = :id ORDER BY at, id LIMIT 100", p));
+        out.put("events", rows("SELECT id, name, detail, at FROM analytics_event WHERE session_id = :id ORDER BY at, id LIMIT 100", p));
         return out;
     }
 

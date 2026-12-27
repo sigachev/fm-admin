@@ -55,9 +55,9 @@ class VisitRulesTest {
     @Test
     void readsBrowsers() {
         assertThat(VisitRules.device("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0", false))
-                .isEqualTo(new VisitRules.Device("desktop", "Edge", "Windows", false));
+                .isEqualTo(new VisitRules.Device("desktop", "Edge", "143", "Windows", false));
         assertThat(VisitRules.device("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1", false))
-                .isEqualTo(new VisitRules.Device("mobile", "Safari", "iOS", false));
+                .isEqualTo(new VisitRules.Device("mobile", "Safari", "19", "iOS", false));
         assertThat(VisitRules.device("Mozilla/5.0 (Linux; Android 15; SM-X910) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", false).type())
                 .isEqualTo("tablet");
         assertThat(VisitRules.device("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", false).bot()).isTrue();
@@ -77,5 +77,12 @@ class VisitRulesTest {
     })
     void findsTheSource(String referrer, String utmSource, String utmMedium, String source, String channel) {
         assertThat(VisitRules.source(referrer, utmSource, utmMedium)).isEqualTo(new VisitRules.Source(source, channel));
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {"DE, Berlin, true", "GB, England, true", "MQ, -, true", "BR, -, true", "CA, Quebec, true", "CA, -, true", "-, -, true",
+            "CA, Ontario, false", "US, California, false", "AU, -, false", "JP, -, false"})
+    void asksOnlyWhereAYesIsNeeded(String country, String region, boolean ask) {
+        assertThat(VisitRules.askFirst(new GeoLookup.Place(country, region, null, null, null))).isEqualTo(ask);
     }
 }

@@ -7,11 +7,13 @@ import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -50,16 +52,17 @@ public class VisitCollector {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record EventIn(UUID id, String name, long ago) {
+    record EventIn(UUID id, String name, long ago, String detail) {
     }
 
-    /** The steps the funnels count. Anything else is ignored. */
-    static final Set<String> EVENTS = Set.of("sign_up", "wallet_connected", "swap", "strategy_created", "asked_help_chat", "asked_my_agent");
+    /** The steps the funnels count, and links to other sites and files. Anything else is ignored. */
+    static final Set<String> EVENTS = Set.of("sign_up", "wallet_connected", "swap", "strategy_created", "asked_help_chat", "asked_my_agent",
+            "outbound", "download");
 
     /** ago / active are milliseconds, counted in the browser, so its clock doesn't matter. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     record VisitIn(UUID visitor, UUID session, List<PageIn> pages, String referrer, String utmSource, String utmMedium,
-                   String utmCampaign, String timezone, String language, Integer width, boolean team, boolean webdriver,
+                   String utmCampaign, String timezone, String language, Integer width, Integer height, boolean team, boolean webdriver,
                    Integer consentVersion, Instant consentedAt, List<EventIn> events) {
     }
 
@@ -109,11 +112,23 @@ public class VisitCollector {
             return ResponseEntity.badRequest().build();
         }
         if (in == null || in.visitor() == null || in.session() == null || in.pages() == null) return ResponseEntity.badRequest().build();
-        // The banner asks first; a visit without a yes is never stored, whatever sends it.
-        if (in.consentVersion() == null || in.consentedAt() == null) return ResponseEntity.badRequest().build();
-        VisitStore.Hit hit = toHit(in, ip, request.getHeader(HttpHeaders.USER_AGENT), Instant.now());
+        GeoLookup.Place place = geo.find(ip);
+        // Where the law asks for a yes first, a visit without one is never stored, whatever sends it.
+        boolean agreed = in.consentVersion() != null && in.consentedAt() != null;
+        if (!agreed && VisitRules.askFirst(place)) return ResponseEntity.status(403).build();
+        VisitStore.Hit hit = toHit(in, place, ip, request.getHeader(HttpHeaders.USER_AGENT), Instant.now());
         if (hit.views().isEmpty() && hit.events().isEmpty()) return ResponseEntity.noContent().build();
         return accepted(queue.offer(() -> store.save(hit)));
+    }
+
+    /** Does this visitor have to be asked before counting? Decided here because the browser doesn't know where it is. */
+    @GetMapping("/rule")
+    public ResponseEntity<Map<String, Object>> rule(HttpServletRequest request) {
+        String ip = clientIp(request);
+        if (perMinute.merge(ip, 1, Integer::sum) > MAX_PER_MINUTE) return ResponseEntity.status(429).build();
+        GeoLookup.Place place = geo.find(ip);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("ask", VisitRules.askFirst(place),
+                "country", place == null || place.country() == null ? "" : place.country()));
     }
 
     /** Ties the visit to the signed-in member. Called once per visit, after the first page was accepted. */
@@ -128,7 +143,7 @@ public class VisitCollector {
         return ResponseEntity.status(queued ? 204 : 503).build();
     }
 
-    VisitStore.Hit toHit(VisitIn in, String ip, String userAgent, Instant now) {
+    VisitStore.Hit toHit(VisitIn in, GeoLookup.Place place, String ip, String userAgent, Instant now) {
         long day = TimeUnit.DAYS.toMillis(1);
         List<VisitStore.View> views = in.pages().stream().filter(Objects::nonNull).limit(MAX_VIEWS).map(p -> {
             String path = VisitRules.cleanPath(p.path());
@@ -139,12 +154,23 @@ public class VisitCollector {
         }).filter(Objects::nonNull).toList();
         List<VisitStore.Event> events = in.events() == null ? List.of() : in.events().stream()
                 .filter(e -> e != null && e.id() != null && e.name() != null && EVENTS.contains(e.name())).limit(MAX_VIEWS)
-                .map(e -> new VisitStore.Event(e.id(), e.name(), now.minusMillis(Math.clamp(e.ago(), 0, day)))).toList();
-        return new VisitStore.Hit(in.session(), in.visitor(), now, geo.find(ip), VisitRules.shortIp(ip),
+                .map(e -> new VisitStore.Event(e.id(), e.name(), detail(e), now.minusMillis(Math.clamp(e.ago(), 0, day)))).toList();
+        return new VisitStore.Hit(in.session(), in.visitor(), now, place, VisitRules.shortIp(ip),
                 VisitRules.device(userAgent, in.webdriver()), in.width() == null ? null : Math.clamp(in.width(), 0, 20000),
+                in.height() == null ? null : Math.clamp(in.height(), 0, 20000),
                 VisitRules.cut(in.language(), 20), VisitRules.cut(in.timezone(), 60),
                 VisitRules.source(in.referrer(), in.utmSource(), in.utmMedium()), VisitRules.cut(in.utmCampaign(), 100),
-                in.team(), new VisitStore.Consent(Math.clamp(in.consentVersion(), 0, 999), in.consentedAt()), views, events);
+                in.team(), in.consentVersion() == null || in.consentedAt() == null ? null
+                : new VisitStore.Consent(Math.clamp(in.consentVersion(), 0, 999), in.consentedAt()), views, events);
+    }
+
+    /** The site a link went to, or a file's type. Never a whole address: it can hold something private. */
+    private static String detail(EventIn e) {
+        return switch (e.name()) {
+            case "outbound" -> VisitRules.host(e.detail());
+            case "download" -> e.detail() != null && e.detail().matches("[a-z0-9]{1,8}") ? e.detail() : null;
+            default -> null;
+        };
     }
 
     @Scheduled(fixedRate = 60_000)
