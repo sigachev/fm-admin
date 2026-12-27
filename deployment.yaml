@@ -34,6 +34,8 @@ spec:
               value: "http://main"   # finmates-main k8s Service is named main
             - name: FM_AGENT_URL
               value: "http://agent"   # fm-agent k8s Service is named agent
+            - name: FM_CONTENT_URL
+              value: "http://content"   # fm-content k8s Service is named content
             - name: FM_CRYPTO_URL
               value: "http://crypto"   # finmates-crypto k8s Service is named crypto
             - name: INTERNAL_SHARED_SECRET

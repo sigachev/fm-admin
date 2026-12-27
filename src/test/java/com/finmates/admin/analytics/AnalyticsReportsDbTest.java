@@ -164,13 +164,20 @@ class AnalyticsReportsDbTest {
         event(later, carl, "wallet_connected");
         event(later, carl, "swap");
         event(later, carl, "swap");
+        event(first, carl, "asked_help_chat");
+        event(annaVisit, anna, "asked_help_chat");
+        event(annaVisit, anna, "asked_my_agent");
         event(annaVisit, anna, "wallet_connected");  // never opened the swap page
         var out = reports.conversions(filter(), "channel");
         var steps = (Map<String, Object>) out.get("steps");
         assertThat(List.of(n(steps.get("visited")), n(steps.get("form")), n(steps.get("account")), n(steps.get("member")))).containsExactly(3L, 1L, 1L, 0L);
         assertThat(List.of(n(steps.get("swapPage")), n(steps.get("wallet")), n(steps.get("swapped")))).containsExactly(1L, 1L, 1L);
+        assertThat(List.of(n(steps.get("helpChat")), n(steps.get("helpChatAccount")), n(steps.get("helpChatSwapped")))).containsExactly(2L, 1L, 1L);
+        assertThat(List.of(n(steps.get("myAgent")), n(steps.get("myAgentSwapped")), n(steps.get("signedIn")))).containsExactly(1L, 0L, 1L);
         var by = (List<Map<String, Object>>) out.get("by");
         assertThat(by).hasSize(1);
+        assertThat(n(by.get(0).get("helpChat"))).isEqualTo(2);
+        assertThat(n(by.get(0).get("myAgent"))).isEqualTo(1);
         assertThat(by.get(0).get("name")).isEqualTo("Search");
         assertThat(n(by.get(0).get("wallets"))).isEqualTo(2);
         assertThat(n(by.get(0).get("swaps"))).isEqualTo(1);
@@ -215,7 +222,7 @@ class AnalyticsReportsDbTest {
 
         AnalyticsFilter f = new AnalyticsFilter();
         f.setTz("Asia/Tokyo");
-        var out = reports.retention(f, true, 12);
+        var out = reports.retention(f, true, 12, null);
         String first = monday.minusWeeks(3).toString();
         assertThat((List<Map<String, Object>>) out.get("cohorts")).extracting(r -> r.get("first") + " +" + r.get("after") + " " + r.get("people"))
                 .containsExactly(first + " +0 2", first + " +1 1", first + " +2 1");
@@ -225,19 +232,28 @@ class AnalyticsReportsDbTest {
 
         // Filters look at the first visit: Anna started in Berlin, her later visit from Austin still counts as hers.
         f.setCountry("DE");
-        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12).get("cohorts")).extracting(r -> n(r.get("after"))).containsExactly(0L, 1L);
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12, null).get("cohorts")).extracting(r -> n(r.get("after"))).containsExactly(0L, 1L);
         f.setCountry("US");
-        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12).get("cohorts")).extracting(r -> n(r.get("after"))).containsExactly(0L, 2L);
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12, null).get("cohorts")).extracting(r -> n(r.get("after"))).containsExactly(0L, 2L);
 
         // Per browser: Anna's phone is someone new, and the guest counts.
         f.setCountry(null);
-        assertThat((List<Map<String, Object>>) reports.retention(f, false, 12).get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new") + "/" + r.get("cameBack"))
+        assertThat((List<Map<String, Object>>) reports.retention(f, false, 12, null).get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new") + "/" + r.get("cameBack"))
                 .containsExactly("3/3/0", "2/1/1", "1/0/0", "0/0/0");
 
+        // Bob asked the help chat in the week he started; Anna only later, which doesn't count.
+        jdbc.update("""
+                INSERT INTO analytics_event (id, session_id, name, at)
+                SELECT gen_random_uuid(), id, 'asked_help_chat', started_at FROM analytics_session
+                WHERE (visitor_id = ? AND started_at < ?) OR visitor_id = ?""", bob, java.sql.Timestamp.from(threeAgo.plus(2, ChronoUnit.DAYS)), annasPhone);
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 12, "asked_help_chat").get("cohorts")).extracting(r -> r.get("after") + " " + r.get("people"))
+                .containsExactly("0 1", "2 1");
+        assertThat((List<?>) reports.retention(f, true, 12, "asked_my_agent").get("cohorts")).isEmpty();
+
         // A short window starts later but still knows who isn't new.
-        assertThat((List<Map<String, Object>>) reports.retention(f, true, 2).get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new")).containsExactly("1/0", "0/0");
+        assertThat((List<Map<String, Object>>) reports.retention(f, true, 2, null).get("weeks")).extracting(r -> r.get("active") + "/" + r.get("new")).containsExactly("1/0", "0/0");
         jdbc.execute("TRUNCATE analytics_session, analytics_page_view, analytics_event");
-        assertThat((List<?>) reports.retention(f, true, 12).get("cohorts")).isEmpty();
+        assertThat((List<?>) reports.retention(f, true, 12, null).get("cohorts")).isEmpty();
     }
 
     void member(UUID visitor, Instant at, GeoLookup.Place place, String keycloakId) {

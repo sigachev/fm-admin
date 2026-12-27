@@ -54,7 +54,7 @@ public class VisitCollector {
     }
 
     /** The steps the funnels count. Anything else is ignored. */
-    static final Set<String> EVENTS = Set.of("sign_up", "wallet_connected", "swap", "strategy_created");
+    static final Set<String> EVENTS = Set.of("sign_up", "wallet_connected", "swap", "strategy_created", "asked_help_chat", "asked_my_agent");
 
     /** ago / active are milliseconds, counted in the browser, so its clock doesn't matter. */
     @JsonIgnoreProperties(ignoreUnknown = true)

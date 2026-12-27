@@ -648,6 +648,21 @@ Package `com.finmates.admin.analytics`: who visits finmates.com, from where, wha
   empty scratch Postgres (it empties the tables), so Jenkins skips it.
 - **Consent:** the frontend asks first (its CLAUDE.md, "Consent banner"). `VisitCollector` answers 400 to anything without `consentVersion` and
   `consentedAt`; both are saved on the visit as proof.
-- **Events** (`analytics_event`): only `VisitCollector.EVENTS` (sign_up, wallet_connected, swap, strategy_created); no amounts or addresses. A new
-  one goes in that set and in the frontend's `EventName`. `GET /retention?people=members|all&weeks=12` ignores from/to/who; weeks start on Monday in `tz` and filters pick people by their FIRST visit, not by each
+- **Events** (`analytics_event`): only `VisitCollector.EVENTS` (sign_up, wallet_connected, swap, strategy_created, asked_help_chat, asked_my_agent); no amounts,
+  addresses or questions. A new
+  one goes in that set and in the frontend's `EventName`. `GET /retention?people=members|all&weeks=12&asked=helpChat|myAgent` (asked = in the week they started) ignores from/to/who; weeks start on Monday in `tz` and filters pick people by their FIRST visit, not by each
   return. `GET /conversions?by=` counts visitors, not visits, and credits the first visit's source.
+
+## Admin › AI usage: all AI products (2026-12-26)
+
+`ai/AdminAiUsageController`: `GET /api/admin/ai/usage?days=` puts together My agent (fm-agent `/api/internal/agent/report`, its `rows`) and the
+help chat and newsroom (fm-content `/api/internal/content/ai-usage`, env `FM_CONTENT_URL`, k8s `http://content`). Counting is in
+`AiUsageReport` (pure, tested).
+- **`AiPrices` is the only price list** (USD per million tokens, + web searches). A new model needs a line there; until then it shows
+  "no price" and its cost counts as 0. Google pictures arrive already priced. fm-agent's own prices only feed its old report.
+- A service that is down leaves its sections null and is in `missing`; the page then says the total is incomplete.
+- fm-content has recorded costs only since `contentSince`; costs per conversation and per article leave out the days before.
+- **Budget:** `PUT /api/admin/ai/budget {usd|null}`, table `admin_ai_budget` (one row, created at startup). `month.level`: ok, near (80%),
+  over, none. It only warns; nothing is switched off.
+- `GET /report` and `POST /eval/run` (AdminAiController) stay: the eval button uses the second, an older frontend the first.
+- Tests: `AiUsageReportTest`, `AdminAiUsageDbTest` (needs `ANALYTICS_TEST_DB`, like AnalyticsReportsDbTest).
