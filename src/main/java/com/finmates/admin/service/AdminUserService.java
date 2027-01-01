@@ -149,7 +149,7 @@ public class AdminUserService {
     // ── Mapper ────────────────────────────────────────────────────────────────
 
     private static BotDetector.Result bot(AdminUser u) {
-        return BotDetector.evaluate(u.getFirstName(), u.getLastName(), u.getEmail(), u.getEmailVerified(),
+        return BotDetector.evaluate(u.getUsername(), u.getFirstName(), u.getLastName(), u.getEmail(), u.getEmailVerified(),
                 u.getLastLogin());
     }
 

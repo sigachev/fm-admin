@@ -18,6 +18,7 @@ public final class BotDetector {
 
     public static final int LIKELY_BOT = 5;
 
+    static final int RANDOM_USERNAME = 3;
     static final int GIBBERISH_NAME = 3;
     static final int NAME_NOT_IN_EMAIL = 1;
     static final int GMAIL_DOTS = 2;
@@ -26,6 +27,9 @@ public final class BotDetector {
 
     /** 5+ consonants in a row ("Znjtr"); 4 would flag real names like "Schmidt". y counts as a vowel ("Glynn"). */
     private static final Pattern CONSONANT_RUN = Pattern.compile("[bcdfghjklmnpqrstvwxz]{5,}");
+    /** Copy of finmates-main's SignUpChecks.UNLIKELY_LETTERS (sign-up refuses these since 2027-01-01). Change both. */
+    private static final Pattern UNLIKELY_LETTERS = Pattern.compile(
+            "(?=(q[^u]|[jvxz][bcdfgjklmnpqrstvwxz]|[bcdfghjklmpqrsvwxz][jqx]|[bcdfghjklmnpqrstvwxz]{5}))");
     private static final Pattern VOWEL = Pattern.compile("[aeiouy]");
 
     public record Result(int score, List<String> reasons) {
@@ -36,10 +40,15 @@ public final class BotDetector {
 
     private BotDetector() {}
 
-    public static Result evaluate(String firstName, String lastName, String email, Boolean emailVerified,
+    public static Result evaluate(String username, String firstName, String lastName, String email, Boolean emailVerified,
                                   LocalDateTime lastLogin) {
         int score = 0;
         List<String> reasons = new ArrayList<>();
+
+        if (isRandomUsername(letters(username))) {
+            score += RANDOM_USERNAME;
+            reasons.add("Random-looking username");
+        }
 
         String first = letters(firstName);
         String last = letters(lastName);
@@ -73,6 +82,10 @@ public final class BotDetector {
         }
 
         return new Result(score, List.copyOf(reasons));
+    }
+
+    static boolean isRandomUsername(String word) {
+        return word.length() >= 12 && UNLIKELY_LETTERS.matcher(word).results().count() >= 4;
     }
 
     static boolean isGibberish(String word) {
